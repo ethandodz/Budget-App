@@ -12,7 +12,10 @@ globalThis.localStorage = {
 };
 
 // --- fake Supabase ---
-const db = { households: new Map(), records: new Map() }; // records key: `${hid}|${id}`
+const db = { families: new Map(), family_members: new Map(), family_records: new Map() };
+let currentUser = null;
+let anonEnabled = true;
+const norm = (c) => String(c).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 let offline = false;
 const handlers = [];
 const fail = { data: null, error: { message: 'Failed to fetch' } };
@@ -31,15 +34,15 @@ function emit(table, event, row) {
 
 // What "the other phone" does: write straight to the database.
 const otherPhone = {
-  put(hid, type, data) {
-    const row = { household_id: hid, id: `${type}__${data.id}`, type, data };
-    const existed = db.records.has(`${hid}|${row.id}`);
-    db.records.set(`${hid}|${row.id}`, row);
-    emit('records', existed ? 'UPDATE' : 'INSERT', row);
+  put(fid, type, data) {
+    const row = { family_id: fid, id: `${type}__${data.id}`, type, data };
+    const existed = db.family_records.has(`${fid}|${row.id}`);
+    db.family_records.set(`${fid}|${row.id}`, row);
+    emit('family_records', existed ? 'UPDATE' : 'INSERT', row);
   },
-  del(hid, type, id) {
-    db.records.delete(`${hid}|${type}__${id}`);
-    emit('records', 'DELETE', { household_id: hid, id: `${type}__${id}` });
+  del(fid, type, id) {
+    db.family_records.delete(`${fid}|${type}__${id}`);
+    emit('family_records', 'DELETE', { family_id: fid, id: `${type}__${id}` });
   },
 };
 
@@ -48,16 +51,12 @@ function query(table) {
   const rowsOf = () => [...db[table].values()].filter((r) => q.eqs.every(([c, v]) => r[c] === v));
   const run = () => {
     if (offline) return fail;
-    if (q.op === 'insert') {
-      db[table].set(q.row.id, q.row);
-      return { data: null, error: null };
-    }
     if (q.op === 'upsert') {
-      for (const r of [].concat(q.row)) db.records.set(`${r.household_id}|${r.id}`, r);
+      for (const r of [].concat(q.row)) db.family_records.set(`${r.family_id}|${r.id}`, r);
       return { data: null, error: null };
     }
     if (q.op === 'delete') {
-      for (const r of rowsOf()) db.records.delete(`${r.household_id}|${r.id}`);
+      for (const [k, r] of db[table]) if (q.eqs.every(([c, v]) => r[c] === v)) db[table].delete(k);
       return { data: null, error: null };
     }
     if (q.op === 'update') {
@@ -75,7 +74,6 @@ function query(table) {
     order() { return b; },
     range(a, z) { q.range = [a, z]; return b; },
     maybeSingle() { q.single = true; return b; },
-    insert(row) { q.op = 'insert'; q.row = row; return b; },
     upsert(row) { q.op = 'upsert'; q.row = row; return b; },
     update(patch) { q.op = 'update'; q.patch = patch; return b; },
     delete() { q.op = 'delete'; return b; },
@@ -84,15 +82,44 @@ function query(table) {
   return b;
 }
 
+function rpc(fn, args) {
+  if (offline) return Promise.resolve(fail);
+  const me = currentUser;
+  const hash = norm(args.code);
+  let fid = [...db.families.values()].find((f) => f.code_hash === hash)?.id;
+  let data;
+  if (fn === 'start_family') {
+    if (hash.replace(/-/g, '').length < 10) data = { error: 'too_short' };
+    else if (fid) data = { error: 'taken' };
+    else {
+      fid = `fam-${db.families.size + 1}`;
+      db.families.set(fid, { id: fid, code_hash: hash });
+      db.family_members.set(`${fid}|${me}`, { family_id: fid, user_id: me, name: args.member_name, joined_at: '2026-12-19T00:00:00Z' });
+      data = { family_id: fid };
+    }
+  } else if (fn === 'join_family') {
+    if (!fid) data = { error: 'not_found' };
+    else {
+      db.family_members.set(`${fid}|${me}`, { family_id: fid, user_id: me, name: args.member_name, joined_at: '2026-12-19T00:00:00Z' });
+      data = { family_id: fid };
+    }
+  } else if (fn === 'leave_family') {
+    db.family_members.delete(`${args.fid}|${me}`);
+  }
+  return Promise.resolve({ data, error: null });
+}
+
 const fakeClient = {
   auth: {
-    getSession: async () => ({ data: { session: { user: { email: 'Alex@Example.com' } } } }),
-    onAuthStateChange: () => {},
-    signInWithOtp: async () => ({ error: null }),
-    verifyOtp: async () => ({ error: null }),
-    signOut: async () => ({ error: null }),
+    getSession: async () => ({ data: { session: null } }),
+    signInAnonymously: async () => {
+      if (!anonEnabled) return { data: null, error: { message: 'Anonymous sign-ins are disabled' } };
+      currentUser = 'user-alex';
+      return { data: { user: { id: currentUser } }, error: null };
+    },
   },
   from: query,
+  rpc,
   channel() {
     const ch = {
       on(_kind, filter, cb) { handlers.push({ filter, cb }); return ch; },
@@ -114,46 +141,66 @@ const store = new Store();
 await Sync.init(store, () => {});
 let hid;
 
-test('signs in from the saved session and lowercases the email', () => {
+let fid;
+
+test('starts with no sign-in and no family', () => {
   assert.equal(Sync.status.ready, true);
-  assert.equal(Sync.status.user.email, 'alex@example.com');
-  assert.equal(Sync.status.householdId, null);
+  assert.equal(Sync.status.userId, null);
+  assert.equal(Sync.status.familyId, null);
 });
 
-test('creating a household uploads everything on this device', async () => {
+test('explains how to fix anonymous sign-ins being off', async () => {
+  anonEnabled = false;
+  await assert.rejects(Sync.startFamily('otter-maple-lantern-river-27', 'Alex'), /Allow anonymous sign-ins/);
+  anonEnabled = true;
+});
+
+test('family codes must be long enough; generated ones are', async () => {
+  await assert.rejects(Sync.startFamily('smith', 'Alex'), /at least 10/);
+  const c = Sync.suggestCode();
+  assert.match(c, /^[a-z]+-[a-z]+-[a-z]+-[a-z]+-\d\d$/);
+  assert.equal(Sync.normalizeCode('  Otter MAPLE__lantern river 27 '), 'otter-maple-lantern-river-27');
+});
+
+test('starting a family signs in anonymously and uploads everything on this device', async () => {
   store.put('incomes', { id: 'pay', name: 'Pay', amount: 100, frequency: 'monthly', day: 1 });
-  await Sync.createHousehold();
+  await Sync.startFamily('Otter Maple Lantern River 27', 'Alex');
   await wait();
-  hid = Sync.status.householdId;
-  assert.match(hid, /^[A-Z2-9]{8}$/);
-  assert.deepEqual(db.households.get(hid).members, ['alex@example.com']);
-  const types = [...db.records.values()].map((r) => r.type);
+  fid = Sync.status.familyId;
+  assert.equal(Sync.status.userId, 'user-alex');
+  assert.ok(fid);
+  assert.equal(Sync.savedCode(), 'otter-maple-lantern-river-27');
+  const types = [...db.family_records.values()].map((r) => r.type);
   assert.ok(types.includes('settings'));
   assert.equal(types.filter((t) => t === 'categories').length, 8);
-  assert.ok(db.records.has(`${hid}|incomes__pay`));
-  assert.deepEqual(Sync.status.members, ['alex@example.com']);
+  assert.ok(db.family_records.has(`${fid}|incomes__pay`));
+  assert.deepEqual(Sync.status.members.map((m) => m.name), ['Alex']);
+});
+
+test('a code already in use gives a clear message', async () => {
+  await assert.rejects(Sync.startFamily('otter-maple-lantern-river-27', 'Alex'), /already used/);
 });
 
 test('local changes upload, and the other phone\'s changes arrive live', async () => {
   store.put('transactions', { id: 't1', date: '2026-12-01', amount: 500, categoryId: store.state.categories[0].id });
   await wait();
-  assert.equal(db.records.get(`${hid}|transactions__t1`).data.amount, 500);
+  assert.equal(db.family_records.get(`${fid}|transactions__t1`).data.amount, 500);
   assert.equal(Sync.status.pending, 0);
 
-  otherPhone.put(hid, 'transactions', { id: 't2', date: '2026-12-02', amount: 900 });
+  otherPhone.put(fid, 'transactions', { id: 't2', date: '2026-12-02', amount: 900 });
   await wait();
   assert.ok(store.get('transactions', 't2'));
 
-  otherPhone.put(hid, 'transactions', { id: 't2', date: '2026-12-02', amount: 950 });
+  otherPhone.put(fid, 'transactions', { id: 't2', date: '2026-12-02', amount: 950 });
   await wait();
   assert.equal(store.get('transactions', 't2').amount, 950);
 });
 
-test('deletes from the other phone apply; other households are ignored', async () => {
+test('deletes from the other phone apply; other families are ignored', async () => {
   otherPhone.del('SOMEONEELSE', 'transactions', 't2');
   await wait();
   assert.ok(store.get('transactions', 't2'));
-  otherPhone.del(hid, 'transactions', 't2');
+  otherPhone.del(fid, 'transactions', 't2');
   await wait();
   assert.equal(store.get('transactions', 't2'), undefined);
 });
@@ -167,9 +214,8 @@ test('offline: changes are kept, queued, and uploaded later', async () => {
   assert.match(Sync.status.error, /Offline/);
   assert.ok(store.get('transactions', 't3'));
 
-  // a refresh while offline-queue is pending must not lose local edits
   offline = false;
-  otherPhone.put(hid, 'transactions', { id: 't4', date: '2026-12-04', amount: 7 });
+  otherPhone.put(fid, 'transactions', { id: 't4', date: '2026-12-04', amount: 7 });
   offline = true;
   await wait();
   assert.ok(store.get('transactions', 't3'));
@@ -181,29 +227,51 @@ test('offline: changes are kept, queued, and uploaded later', async () => {
   await wait();
   assert.equal(Sync.status.pending, 0);
   assert.equal(Sync.status.error, null);
-  assert.equal(db.records.get(`${hid}|transactions__t3`).data.amount, 42);
-  assert.equal(db.records.has(`${hid}|transactions__t1`), false);
+  assert.equal(db.family_records.get(`${fid}|transactions__t3`).data.amount, 42);
+  assert.equal(db.family_records.has(`${fid}|transactions__t1`), false);
   assert.ok(store.get('transactions', 't3'));
   assert.ok(store.get('transactions', 't4'));
 });
 
 test('a full refresh picks up changes missed while the app was closed', async () => {
-  // written without any live event, e.g. while this phone was asleep
-  db.records.set(`${hid}|transactions__t5`, { household_id: hid, id: 'transactions__t5', type: 'transactions', data: { id: 't5', date: '2026-12-05', amount: 1 } });
+  db.family_records.set(`${fid}|transactions__t5`, { family_id: fid, id: 'transactions__t5', type: 'transactions', data: { id: 't5', date: '2026-12-05', amount: 1 } });
   await Sync.refresh();
   assert.ok(store.get('transactions', 't5'));
 });
 
-test('members can be added and removed', async () => {
-  await Sync.addMember(' Sam@Example.com ');
-  assert.deepEqual(db.households.get(hid).members, ['alex@example.com', 'sam@example.com']);
-  await Sync.removeMember('sam@example.com');
-  assert.deepEqual(db.households.get(hid).members, ['alex@example.com']);
-  await assert.rejects(Sync.addMember('not-an-email'), /valid email/);
+test('the other phone shows up in the list and can be disconnected', async () => {
+  db.family_members.set(`${fid}|user-sam`, { family_id: fid, user_id: 'user-sam', name: 'Sam', joined_at: '2026-12-20T00:00:00Z' });
+  await Sync.refresh();
+  assert.deepEqual(Sync.status.members.map((m) => m.name), ['Alex', 'Sam']);
+  await Sync.removeDevice('user-sam');
+  assert.deepEqual(Sync.status.members.map((m) => m.name), ['Alex']);
 });
 
-test('joining an unknown household gives a helpful error', async () => {
-  await assert.rejects(Sync.joinHousehold('nope1234'), /Couldn't open household NOPE1234/);
+test('if this phone is removed, local data is kept and it asks for the code again', async () => {
+  const before = store.state.transactions.length;
+  db.family_members.delete(`${fid}|user-alex`);
+  await Sync.refresh();
+  assert.equal(Sync.status.familyId, null);
+  assert.match(Sync.status.error, /Enter your family code again/);
+  assert.equal(store.state.transactions.length, before);
+});
+
+test('joining: wrong code is explained; right code (any spacing/case) replaces local data', async () => {
+  await assert.rejects(Sync.joinFamily('otter maple lantern river 28', 'Alex'), /No family uses that code/);
+  store.put('transactions', { id: 'local-only', date: '2026-12-06', amount: 3 });
+  await Sync.joinFamily('OTTER maple  Lantern-river 27', 'Alex');
+  await wait();
+  assert.equal(Sync.status.familyId, fid);
+  assert.equal(store.get('transactions', 'local-only'), undefined);
+  assert.ok(store.get('transactions', 't5'));
+});
+
+test('leaving the family keeps the local copy', async () => {
+  const n = store.state.transactions.length;
+  await Sync.leaveFamily();
+  assert.equal(Sync.status.familyId, null);
+  assert.equal(db.family_members.has(`${fid}|user-alex`), false);
+  assert.equal(store.state.transactions.length, n);
 });
 
 test('rejects the secret key', () => {

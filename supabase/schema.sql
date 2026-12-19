@@ -1,67 +1,140 @@
 -- Budget App: run this once in Supabase → SQL Editor → New query → Run.
--- It creates the two tables the app uses and locks them down so only the
--- people listed in a household's `members` can see or change its data.
+-- (Safe to run again; it won't delete anything.)
+--
+-- How sharing works: each phone signs in anonymously (no email), then
+-- joins a family by typing the family code. Only phones that joined a
+-- family can read or change its data. The code itself is never stored,
+-- only a fingerprint (hash) of it, and wrong guesses are throttled.
+--
+-- Also turn on: Authentication → Sign In / Providers → "Allow anonymous sign-ins".
 
-create table if not exists public.households (
-  id          text primary key,
-  members     text[] not null,
-  created_by  text,
-  created_at  timestamptz not null default now()
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.families (
+  id         uuid primary key default gen_random_uuid(),
+  code_hash  text not null unique,
+  created_at timestamptz not null default now()
 );
 
-create table if not exists public.records (
-  household_id text not null references public.households(id) on delete cascade,
-  id           text not null,               -- "<type>__<record id>"
-  type         text not null,
-  data         jsonb not null,
-  updated_at   timestamptz not null default now(),
-  primary key (household_id, id)
+create table if not exists public.family_members (
+  family_id  uuid not null references public.families(id) on delete cascade,
+  user_id    uuid not null,
+  name       text,
+  joined_at  timestamptz not null default now(),
+  primary key (family_id, user_id)
 );
 
-alter table public.households enable row level security;
-alter table public.records    enable row level security;
+create table if not exists public.family_records (
+  family_id  uuid not null references public.families(id) on delete cascade,
+  id         text not null,               -- "<type>__<record id>"
+  type       text not null,
+  data       jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (family_id, id)
+);
 
--- The signed-in user's email, lower-cased.
-create or replace function public.my_email() returns text
-  language sql stable
-  as $$ select lower(coalesce(auth.jwt() ->> 'email', '')) $$;
+-- wrong-code attempts, used to slow down guessing
+create table if not exists public.family_join_failures (
+  at timestamptz not null default now()
+);
 
--- Is the signed-in user a member of household `hid`?
-create or replace function public.is_household_member(hid text) returns boolean
+alter table public.families             enable row level security;
+alter table public.family_members       enable row level security;
+alter table public.family_records       enable row level security;
+alter table public.family_join_failures enable row level security; -- no policies: only the functions below touch it
+
+-- "Maple River 42" and "maple-river-42" are the same code.
+create or replace function public.normalize_family_code(code text) returns text
+  language sql immutable
+  as $$ select trim(both '-' from regexp_replace(lower(coalesce(code, '')), '[^a-z0-9]+', '-', 'g')) $$;
+
+create or replace function public.family_code_hash(code text) returns text
+  language sql immutable set search_path = public, extensions
+  as $$ select encode(extensions.digest('budget-app:' || public.normalize_family_code(code), 'sha256'), 'hex') $$;
+
+create or replace function public.is_family_member(fid uuid) returns boolean
   language sql stable security definer set search_path = public
-  as $$ select exists (select 1 from public.households h where h.id = hid and public.my_email() = any (h.members)) $$;
+  as $$ select exists (select 1 from public.family_members m where m.family_id = fid and m.user_id = auth.uid()) $$;
 
-drop policy if exists "members read household"   on public.households;
-drop policy if exists "create own household"     on public.households;
-drop policy if exists "members update household" on public.households;
-drop policy if exists "members use records"      on public.records;
+create or replace function public.family_guess_limit_reached() returns boolean
+  language sql stable security definer set search_path = public
+  as $$ select count(*) >= 30 from public.family_join_failures where at > now() - interval '1 hour' $$;
 
-create policy "members read household" on public.households
-  for select to authenticated using (public.my_email() = any (members));
+-- Start a new family with this code. Returns {"family_id": ...} or {"error": ...}.
+create or replace function public.start_family(code text, member_name text default null) returns jsonb
+  language plpgsql security definer set search_path = public
+  as $$
+declare
+  fid uuid;
+begin
+  if auth.uid() is null then return jsonb_build_object('error', 'not_signed_in'); end if;
+  if length(replace(public.normalize_family_code(code), '-', '')) < 10 then
+    return jsonb_build_object('error', 'too_short');
+  end if;
+  if public.family_guess_limit_reached() then return jsonb_build_object('error', 'throttled'); end if;
+  insert into public.families (code_hash) values (public.family_code_hash(code))
+    on conflict (code_hash) do nothing
+    returning id into fid;
+  if fid is null then
+    -- counts as a guess, so "start" can't be used to probe codes
+    insert into public.family_join_failures default values;
+    return jsonb_build_object('error', 'taken');
+  end if;
+  insert into public.family_members (family_id, user_id, name) values (fid, auth.uid(), member_name);
+  return jsonb_build_object('family_id', fid);
+end $$;
 
-create policy "create own household" on public.households
-  for insert to authenticated with check (members = array[public.my_email()] and created_by = public.my_email());
+-- Join the family with this code. Returns {"family_id": ...} or {"error": ...}.
+create or replace function public.join_family(code text, member_name text default null) returns jsonb
+  language plpgsql security definer set search_path = public
+  as $$
+declare
+  fid uuid;
+begin
+  if auth.uid() is null then return jsonb_build_object('error', 'not_signed_in'); end if;
+  if public.family_guess_limit_reached() then return jsonb_build_object('error', 'throttled'); end if;
+  select id into fid from public.families where code_hash = public.family_code_hash(code);
+  if fid is null then
+    insert into public.family_join_failures default values;
+    perform pg_sleep(1);
+    return jsonb_build_object('error', 'not_found');
+  end if;
+  insert into public.family_members (family_id, user_id, name) values (fid, auth.uid(), member_name)
+    on conflict (family_id, user_id) do update set name = excluded.name;
+  return jsonb_build_object('family_id', fid);
+end $$;
 
--- Members can add/remove people, but can't remove themselves by accident
--- in a way that locks everyone out (the updated list must still include them).
-create policy "members update household" on public.households
-  for update to authenticated
-  using (public.my_email() = any (members))
-  with check (public.my_email() = any (members));
+create or replace function public.leave_family(fid uuid) returns void
+  language sql security definer set search_path = public
+  as $$ delete from public.family_members where family_id = fid and user_id = auth.uid() $$;
 
-create policy "members use records" on public.records
+revoke all on function public.start_family(text, text), public.join_family(text, text), public.leave_family(uuid) from public, anon;
+grant execute on function public.start_family(text, text), public.join_family(text, text), public.leave_family(uuid) to authenticated;
+
+drop policy if exists "members see family"        on public.families;
+drop policy if exists "members see each other"    on public.family_members;
+drop policy if exists "members remove devices"    on public.family_members;
+drop policy if exists "members use family records" on public.family_records;
+
+create policy "members see family" on public.families
+  for select to authenticated using (public.is_family_member(id));
+
+create policy "members see each other" on public.family_members
+  for select to authenticated using (public.is_family_member(family_id));
+
+create policy "members remove devices" on public.family_members
+  for delete to authenticated using (public.is_family_member(family_id));
+
+create policy "members use family records" on public.family_records
   for all to authenticated
-  using (public.is_household_member(household_id))
-  with check (public.is_household_member(household_id));
+  using (public.is_family_member(family_id))
+  with check (public.is_family_member(family_id));
 
 -- Live updates between phones
-do $$
-begin
-  alter publication supabase_realtime add table public.records;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  alter publication supabase_realtime add table public.households;
-exception when duplicate_object then null;
-end $$;
+do $$ begin alter publication supabase_realtime add table public.family_records;
+exception when duplicate_object then null; end $$;
+
+-- Optional cleanup: if you ran the older email-based version of this file,
+-- its tables are no longer used. To remove them, run these two lines:
+--   drop table if exists public.records;
+--   drop table if exists public.households;

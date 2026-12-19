@@ -49,27 +49,24 @@ It opens full-screen like a normal app and works offline.
 
 ## Sharing one budget between two phones (Supabase, free)
 
-Supabase is a hosted database with sign-in built in. Its free tier is far more than a household budget will use. This is a one-time setup of about 10 minutes.
+Supabase is a hosted database. Its free tier is far more than a household budget will use. You share the budget with a **family code**, a phrase only the two of you know. There's no email and no account to create. This is a one-time setup of about 10 minutes.
 
-1. Sign up at <https://supabase.com> and click **New project**. Name it anything (e.g. `our-budget`), set a database password (you won't need it in the app), and pick a region near you.
-2. When the project is ready, open **SQL Editor → New query**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql) from this repo, and click **Run**. This creates the tables and the security rules that make sure only the two of you can see your data.
-3. **Authentication → Emails (Templates) → Magic Link**: add the code to the email so you can type it into the app. Put this line somewhere in the message body and save:
-   ```
-   <p>Your code: <b>{{ .Token }}</b></p>
-   ```
-   (Typing a code is more reliable than tapping a link. On iPhone, a link opens in Safari instead of the home-screen app.)
-4. **Authentication → URL Configuration**: set **Site URL** to your app's address, e.g. `https://<your-username>.github.io/<repo-name>/`.
-5. **Project Settings → API Keys** (or the **Connect** button at the top of the dashboard): copy the **Project URL** and the **publishable** key (it may be called the `anon` `public` key). **Do not use the secret / `service_role` key**; the app refuses it.
-6. On **phone #1**: open the app → **Setup → Sync between phones** → paste the URL and key → **Connect Supabase** → enter your email → **Email me a code** → type the code → **Create household**. Everything already on this phone is uploaded. You'll see a **household code**; enter your partner's email under "Add".
-7. On **phone #2**: paste the same URL and key → sign in with *their* email → enter the household code → **Join**.
+1. Sign up at <https://supabase.com> and click **New project**. Name it anything (e.g. `our-budget`), set a database password (the app doesn't need it), and pick a region near you.
+2. **Authentication → Sign In / Providers**: turn on **Allow anonymous sign-ins** and save. Each phone then gets its own invisible login.
+3. **SQL Editor → New query**: paste the contents of [`supabase/schema.sql`](supabase/schema.sql) from this repo and click **Run**. This creates the tables and the security rules: only phones that entered your family code can see or change your data, and anyone guessing codes gets locked out after 30 wrong tries in an hour.
+4. Connect the app to your project, using **one** of these options:
+   - **Easiest:** put your **Project URL** and **publishable key** (from **Project Settings → API Keys**, or the **Connect** button) into [`js/config.js`](js/config.js) in this repo. Then the phones only need the family code. Both values are designed to be public; **never** use the secret / `service_role` key.
+   - Or paste the URL and key into **Setup → Sync between phones** on each phone.
+5. On **phone #1**: **Setup → Sync between phones** → type a family code, or tap **Make one for me** → **Start a family**. Everything already on this phone is uploaded.
+6. On **phone #2**: type the **same code** → **Join family**. Spaces, dashes and capital letters don't matter.
 
 From then on, anything either of you adds shows up on the other phone within a second or two. With no signal, the app keeps working: changes are saved on the phone and upload as soon as you're back online. The dot in the top-right corner is green when everything is uploaded and orange when changes are waiting.
 
 Good to know:
-- The publishable key is meant to be public. Your data is protected by the sign-in plus the security rules from step 2.
+- **The family code is the password to your budget.** It must be at least 10 letters or numbers, and a generated one (like `otter-maple-lantern-river-27`) is a good choice. You can see it later under Setup → Sync (tap to show).
+- **New or reset phone?** Just enter the family code again. If a phone is lost, disconnect it from the list of phones in Setup → Sync.
 - Free Supabase projects **pause after a week with no activity**. If you take a break, open the Supabase dashboard and click **Restore**. Your data is kept.
-- Supabase's built-in email service only sends a few sign-in emails per hour. That's plenty for two people, since you each sign in once per phone.
-- You can see the raw data anytime in **Table Editor → records**.
+- You can see the raw data anytime in **Table Editor → family_records**.
 
 ## Backups
 
@@ -89,7 +86,8 @@ Files:
 | `js/budget.js` | all budget math: categories, rollover, bills, card statements, upcoming (no UI code) |
 | `js/dates.js` | budget-month and statement-cycle date logic |
 | `js/store.js` | data storage (localStorage, mirrored to Supabase when syncing) |
-| `js/sync.js` | optional Supabase sync, with an offline queue |
+| `js/sync.js` | optional Supabase sync (family code, offline queue) |
+| `js/config.js` | optional: your Supabase URL + publishable key built into the app |
 | `supabase/schema.sql` | database tables and security rules for Supabase |
 | `vendor/supabase.js` | the Supabase client library (v2.120.1, MIT license), bundled so the app needs no CDN |
 | `js/app.js` | screens and interactions |

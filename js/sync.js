@@ -1,31 +1,35 @@
 // Optional shared sync through Supabase (free tier is plenty for a household).
 // Without a Supabase project the app simply keeps data on this device.
 //
-// Tables (see supabase/schema.sql):
-//   households (id, members text[])          who may see a household
-//   records    (household_id, id, type, data) one row per app record
+// Sharing is by FAMILY CODE: each phone signs in anonymously (no email) and
+// joins the family whose code it knows. Tables and rules: supabase/schema.sql
+//   families (id, code_hash)        family_members (family_id, user_id, name)
+//   family_records (family_id, id, type, data)   one row per app record
 //
 // Every change is saved on the phone first, queued in an "outbox", and
 // uploaded as soon as there is a connection, so the app keeps working with
 // no signal. Changes from the other phone arrive through Supabase Realtime,
 // plus a full refresh whenever the app is reopened.
 import { TYPES } from './store.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 const CFG_KEY = 'budget-supabase-config';
-const HH_KEY = 'budget-household';
+const FAM_KEY = 'budget-family';
+const CODE_KEY = 'budget-family-code';
 const OUTBOX_KEY = 'budget-outbox';
 const LIB_URL = new URL('../vendor/supabase.js', import.meta.url).href;
 
 export const status = {
   configured: false,
+  builtIn: !!(SUPABASE_URL && SUPABASE_KEY),
   ready: false,
-  user: null,
-  householdId: null,
+  userId: null,
+  familyId: null,
   members: [],
   error: null,
-  codeSentTo: null,
   pending: 0,
   live: false,
+  busy: false,
 };
 
 let sb = null;
@@ -48,6 +52,7 @@ export function _setClientFactory(f) {
 /* ---------- config ---------- */
 
 export function getConfig() {
+  if (SUPABASE_URL && SUPABASE_KEY) return { url: SUPABASE_URL, key: SUPABASE_KEY };
   try {
     return JSON.parse(ls().getItem(CFG_KEY));
   } catch {
@@ -76,9 +81,12 @@ function atobSafe(s) {
 
 export function clearConfig() {
   ls().removeItem(CFG_KEY);
-  ls().removeItem(HH_KEY);
+  ls().removeItem(FAM_KEY);
+  ls().removeItem(CODE_KEY);
   ls().removeItem(OUTBOX_KEY);
 }
+
+export const savedCode = () => ls().getItem(CODE_KEY) || '';
 
 async function loadLibrary() {
   if (clientFactory) return clientFactory;
@@ -94,7 +102,7 @@ async function loadLibrary() {
   return globalThis.supabase.createClient;
 }
 
-/* ---------- start-up & sign-in ---------- */
+/* ---------- start-up ---------- */
 
 export async function init(_store, _onChange) {
   store = _store;
@@ -105,11 +113,11 @@ export async function init(_store, _onChange) {
   if (!cfg) return;
   try {
     const createClient = await loadLibrary();
-    sb = createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
-    sb.auth.onAuthStateChange((_event, session) => setUser(session?.user));
+    sb = createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
     const { data } = await sb.auth.getSession();
+    status.userId = data?.session?.user?.id || null;
     status.ready = true;
-    setUser(data?.session?.user);
+    if (status.userId && ls().getItem(FAM_KEY)) connect();
     changed();
   } catch (e) {
     status.error = `Sync could not start: ${e.message}`;
@@ -121,107 +129,126 @@ export async function init(_store, _onChange) {
   }
 }
 
-function setUser(user) {
-  const email = user?.email ? user.email.toLowerCase() : null;
-  if (email === (status.user?.email ?? null)) return;
-  status.user = email ? { email } : null;
-  if (email) connect();
-  else disconnect();
-  changed();
+// Each phone gets its own invisible (anonymous) sign-in the first time.
+async function ensureSignedIn() {
+  if (status.userId) return;
+  const { data, error } = await sb.auth.signInAnonymously();
+  if (error) {
+    if (/anonymous/i.test(error.message)) {
+      throw new Error('Turn on anonymous sign-ins in Supabase: Authentication → Sign In / Providers → "Allow anonymous sign-ins".');
+    }
+    throw new Error(error.message);
+  }
+  status.userId = data.user.id;
 }
 
-// Emails a one-time code (and a sign-in link) to `email`.
-export async function sendCode(email) {
-  const e = String(email || '').trim().toLowerCase();
-  if (!/^\S+@\S+\.\S+$/.test(e)) throw new Error('Enter a valid email address.');
-  const redirect = typeof location !== 'undefined' ? location.href.split('#')[0] : undefined;
-  const { error } = await sb.auth.signInWithOtp({ email: e, options: { shouldCreateUser: true, emailRedirectTo: redirect } });
-  if (error) throw new Error(error.message);
-  status.codeSentTo = e;
-  changed();
+/* ---------- family code ---------- */
+
+const WORDS = ('apple amber anchor arrow aspen autumn badge banjo basil beach bear berry birch bison blossom bluebird ' +
+  'boat bolt brook bubble cabin cactus camel candle canoe canyon cedar cello cherry cider clover cobalt comet coral ' +
+  'cotton cricket daisy delta denim desert dolphin dove dragon drum eagle ember falcon fern fiddle firefly flint fox ' +
+  'garden garnet ginger glacier globe goose granite grape harbor hazel heron honey island ivy jasper jelly kayak kettle ' +
+  'kiwi lagoon lantern lemon lilac lion lotus maple marble meadow melon mint moose moss nectar noodle oak ocean olive ' +
+  'onyx orbit otter owl panda pepper pebble pine pickle planet plum pony poppy prairie quail quartz rabbit raven reef ' +
+  'river robin rocket saddle sage salmon sparrow spruce star stone sunset swan taco thistle thunder tiger tulip turtle ' +
+  'velvet violet walnut whale willow wolf zebra').split(' ');
+
+// e.g. "otter-maple-lantern-river-27"
+export function suggestCode() {
+  const r = crypto.getRandomValues(new Uint32Array(5));
+  return [0, 1, 2, 3].map((i) => WORDS[r[i] % WORDS.length]).join('-') + '-' + (10 + (r[4] % 90));
 }
 
-export async function verifyCode(code) {
-  const token = String(code || '').replace(/\s+/g, '');
-  if (!token) throw new Error('Enter the code from the email.');
-  const { error } = await sb.auth.verifyOtp({ email: status.codeSentTo, token, type: 'email' });
-  if (error) throw new Error(error.message);
-  status.codeSentTo = null;
+export const normalizeCode = (code) =>
+  String(code || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+function codeProblem(code) {
+  if (normalizeCode(code).replace(/-/g, '').length < 10) return 'The family code needs at least 10 letters or numbers. Tap "Make one for me" for an easy-to-say one.';
+  return null;
 }
 
-export function cancelCode() {
-  status.codeSentTo = null;
-  changed();
+const ERRORS = {
+  too_short: 'The family code needs at least 10 letters or numbers.',
+  taken: 'That code is already used by another family. Pick a different one — or, if it\'s yours, tap Join family instead.',
+  not_found: "No family uses that code. Check the spelling (spaces and dashes don't matter), or tap Start a family on the first phone.",
+  throttled: 'Too many wrong codes were tried recently, so joining is paused for up to an hour. Try again later.',
+  not_signed_in: 'Could not sign in to Supabase. Try again.',
+};
+
+async function callFamily(fn, code, name) {
+  const res = await sb.rpc(fn, { code: normalizeCode(code), member_name: name || null });
+  if (res.error) {
+    if (/function .* does not exist|Could not find the function/i.test(res.error.message)) {
+      throw new Error('The database isn\'t set up yet. Run supabase/schema.sql in Supabase → SQL Editor.');
+    }
+    throw new Error(res.error.message);
+  }
+  if (res.data?.error) throw new Error(ERRORS[res.data.error] || res.data.error);
+  return res.data.family_id;
 }
 
-export async function signOut() {
+// First phone: create the family and upload everything on this device.
+export async function startFamily(code, name) {
+  const problem = codeProblem(code);
+  if (problem) throw new Error(problem);
+  await ensureSignedIn();
+  const fid = await callFamily('start_family', code, name);
+  const rows = [...store.records()].map(([type, rec]) => toRow(fid, type, rec));
+  for (let i = 0; i < rows.length; i += 500) check(await sb.from('family_records').upsert(rows.slice(i, i + 500)));
+  ls().setItem(FAM_KEY, fid);
+  ls().setItem(CODE_KEY, normalizeCode(code));
+  ls().removeItem(OUTBOX_KEY);
+  connect();
+}
+
+// Other phones: join with the same code. The family's data replaces this device's.
+export async function joinFamily(code, name) {
+  if (!normalizeCode(code)) throw new Error('Enter your family code.');
+  await ensureSignedIn();
+  const fid = await callFamily('join_family', code, name);
+  ls().setItem(FAM_KEY, fid);
+  ls().setItem(CODE_KEY, normalizeCode(code));
+  ls().removeItem(OUTBOX_KEY);
+  connect();
+}
+
+export async function leaveFamily() {
+  const fid = status.familyId;
+  if (fid && sb) await sb.rpc('leave_family', { fid }).catch(() => {});
+  forgetFamily();
+}
+
+function forgetFamily() {
+  ls().removeItem(FAM_KEY);
+  ls().removeItem(CODE_KEY);
+  ls().removeItem(OUTBOX_KEY);
+  status.pending = 0;
   disconnect();
-  await sb.auth.signOut();
-  status.user = null;
+  status.familyId = null;
   changed();
 }
 
-/* ---------- households ---------- */
+// Disconnect another phone (e.g. a lost one). It can rejoin with the code.
+export async function removeDevice(userId) {
+  check(await sb.from('family_members').delete().eq('family_id', status.familyId).eq('user_id', userId));
+  await loadMembers();
+}
 
-function makeCode() {
-  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+async function loadMembers() {
+  const res = await sb.from('family_members').select('user_id,name,joined_at').eq('family_id', status.familyId).order('joined_at');
+  if (!res.error) status.members = res.data;
+  changed();
+  return res;
 }
 
 const rowId = (type, id) => `${type}__${id}`;
-const toRow = (hid, type, rec) => ({ household_id: hid, id: rowId(type, rec.id), type, data: rec, updated_at: new Date().toISOString() });
+const toRow = (fid, type, rec) => ({ family_id: fid, id: rowId(type, rec.id), type, data: rec, updated_at: new Date().toISOString() });
 
 function check({ error }) {
   if (error) throw new Error(error.message);
-}
-
-// Creates a household and uploads everything on this device into it.
-export async function createHousehold() {
-  const id = makeCode();
-  check(await sb.from('households').insert({ id, members: [status.user.email], created_by: status.user.email }));
-  const rows = [...store.records()].map(([type, rec]) => toRow(id, type, rec));
-  for (let i = 0; i < rows.length; i += 500) check(await sb.from('records').upsert(rows.slice(i, i + 500)));
-  ls().setItem(HH_KEY, id);
-  ls().removeItem(OUTBOX_KEY);
-  connect();
-}
-
-// Joins an existing household. Its data replaces what is on this device.
-export async function joinHousehold(code) {
-  const id = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
-  const res = await sb.from('households').select('id').eq('id', id).maybeSingle();
-  check(res);
-  if (!res.data) {
-    throw new Error(`Couldn't open household ${id}. Check the code, and make sure your partner added ${status.user.email} under Setup → Sync.`);
-  }
-  ls().setItem(HH_KEY, id);
-  ls().removeItem(OUTBOX_KEY);
-  connect();
-}
-
-export function leaveHousehold() {
-  ls().removeItem(HH_KEY);
-  disconnect();
-  status.householdId = null;
-  changed();
-}
-
-async function setMembers(list) {
-  const res = await sb.from('households').update({ members: list }).eq('id', status.householdId).select('members').maybeSingle();
-  check(res);
-  if (res.data) status.members = res.data.members;
-  changed();
-}
-
-export async function addMember(email) {
-  const e = String(email || '').trim().toLowerCase();
-  if (!/^\S+@\S+\.\S+$/.test(e)) throw new Error('Enter a valid email address.');
-  if (!status.members.includes(e)) await setMembers([...status.members, e]);
-}
-
-export async function removeMember(email) {
-  await setMembers(status.members.filter((m) => m !== email));
 }
 
 /* ---------- outbox: local changes waiting to upload ---------- */
@@ -241,18 +268,18 @@ function saveOutbox(box) {
 
 function enqueue(entry) {
   const box = outbox();
-  box[rowId(entry.type, entry.id)] = { ...entry, hid: status.householdId, at: Date.now() };
+  box[rowId(entry.type, entry.id)] = { ...entry, fid: status.familyId, at: Date.now() };
   saveOutbox(box);
   flush();
 }
 
 export async function flush() {
-  const hid = status.householdId;
-  if (flushing || !hid || !sb) return;
+  const fid = status.familyId;
+  if (flushing || !fid || !sb) return;
   flushing = true;
   try {
     for (const [rid, entry] of Object.entries(outbox())) {
-      if (entry.hid !== hid) {
+      if (entry.fid !== fid) {
         const box = outbox();
         delete box[rid];
         saveOutbox(box);
@@ -260,8 +287,8 @@ export async function flush() {
       }
       const res =
         entry.op === 'put'
-          ? await sb.from('records').upsert(toRow(hid, entry.type, entry.data))
-          : await sb.from('records').delete().eq('household_id', hid).eq('id', rid);
+          ? await sb.from('family_records').upsert(toRow(fid, entry.type, entry.data))
+          : await sb.from('family_records').delete().eq('family_id', fid).eq('id', rid);
       if (res.error) throw new Error(res.error.message);
       const box = outbox();
       if (box[rid]?.at === entry.at) {
@@ -284,24 +311,32 @@ export async function flush() {
 /* ---------- pulling the shared data ---------- */
 
 async function fetchAll() {
-  const hid = status.householdId;
-  if (!hid) return;
+  const fid = status.familyId;
+  if (!fid) return;
+  // Still a member? (If this phone was removed, or its sign-in was lost,
+  // don't wipe the local copy - ask for the code again.)
+  const mem = await loadMembers();
+  if (mem.error) throw new Error(mem.error.message);
+  if (!mem.data.some((m) => m.user_id === status.userId)) {
+    forgetFamily();
+    status.error = 'This phone is no longer connected to your family. Enter your family code again to reconnect.';
+    changed();
+    return;
+  }
   const rows = [];
   for (let from = 0; ; from += 1000) {
-    const res = await sb.from('records').select('id,type,data').eq('household_id', hid).order('id').range(from, from + 999);
+    const res = await sb.from('family_records').select('id,type,data').eq('family_id', fid).order('id').range(from, from + 999);
     if (res.error) throw new Error(res.error.message);
     rows.push(...res.data);
     if (res.data.length < 1000) break;
   }
-  if (hid !== status.householdId) return;
+  if (fid !== status.familyId) return;
   remote = new Map(rows.map((r) => [r.id, { type: r.type, data: r.data }]));
-  const hh = await sb.from('households').select('members').eq('id', hid).maybeSingle();
-  if (hh.data) status.members = hh.data.members;
   apply(true);
 }
 
 export async function refresh() {
-  if (!status.householdId || !sb) return;
+  if (!status.familyId || !sb) return;
   await flush();
   try {
     await fetchAll();
@@ -320,7 +355,7 @@ function apply(now = false) {
   const box = outbox();
   const merged = new Map(remote);
   for (const [rid, e] of Object.entries(box)) {
-    if (e.hid !== status.householdId) continue;
+    if (e.fid !== status.familyId) continue;
     if (e.op === 'put') merged.set(rid, { type: e.type, data: e.data });
     else merged.delete(rid);
   }
@@ -344,10 +379,10 @@ function disconnect() {
 
 function connect() {
   disconnect();
-  const hid = ls().getItem(HH_KEY);
-  status.householdId = hid;
+  const fid = ls().getItem(FAM_KEY);
+  status.familyId = fid;
   status.error = null;
-  if (!hid || !status.user || !sb) return changed();
+  if (!fid || !status.userId || !sb) return changed();
 
   store.backend = {
     put: (type, rec) => enqueue({ op: 'put', type, id: rec.id, data: rec }),
@@ -355,23 +390,19 @@ function connect() {
   };
 
   const onRow = (row) => {
-    if (!row || row.household_id !== hid) return;
+    if (!row || row.family_id !== fid) return;
     remote.set(row.id, { type: row.type, data: row.data });
     apply();
   };
   channel = sb
-    .channel(`household-${hid}`)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'records', filter: `household_id=eq.${hid}` }, (p) => onRow(p.new))
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'records', filter: `household_id=eq.${hid}` }, (p) => onRow(p.new))
-    // Supabase can't filter DELETE events; the key tells us which household
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'records' }, (p) => {
-      if (p.old?.household_id !== hid) return;
+    .channel(`family-${fid}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_records', filter: `family_id=eq.${fid}` }, (p) => onRow(p.new))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'family_records', filter: `family_id=eq.${fid}` }, (p) => onRow(p.new))
+    // Supabase can't filter DELETE events; the key tells us which family
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'family_records' }, (p) => {
+      if (p.old?.family_id !== fid) return;
       remote.delete(p.old.id);
       apply();
-    })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'households', filter: `id=eq.${hid}` }, (p) => {
-      status.members = p.new?.members || [];
-      changed();
     })
     .subscribe((s) => {
       status.live = s === 'SUBSCRIBED';

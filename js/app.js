@@ -508,32 +508,32 @@ function renderSettings() {
       <label>Publishable (anon) key <input id="sbkey" placeholder="sb_publishable_… or eyJ…" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <button class="btn primary wide" data-act="save-config">Connect Supabase</button>`;
   } else if (st.error && !st.ready) {
-    sync = `<p class="neg">${esc(st.error)}</p><button class="btn wide" data-act="clear-config">Remove Supabase settings</button>`;
+    sync = `<p class="neg">${esc(st.error)}</p>${st.builtIn ? '' : '<button class="btn wide" data-act="clear-config">Remove Supabase settings</button>'}`;
   } else if (!st.ready) {
     sync = '<p class="hint">Connecting…</p>';
-  } else if (!st.user && st.codeSentTo) {
-    sync = `<p class="hint">We emailed a code to <b>${esc(st.codeSentTo)}</b>. Type it here. (If the email only has a link, open the link on this phone instead.)</p>
-      <div class="inline"><input id="otp" inputmode="numeric" autocomplete="one-time-code" placeholder="Code from email"><button class="btn primary" data-act="verify-code">Sign in</button></div>
-      <button class="link" data-act="cancel-code">Use a different email</button>`;
-  } else if (!st.user) {
-    sync = `<p class="hint">Sign in with your email so the app knows it's you. No password: we'll email you a code.</p>
-      <div class="inline"><input id="email" type="email" autocomplete="email" placeholder="you@example.com"><button class="btn primary" data-act="send-code">Email me a code</button></div>
-      <button class="btn wide" data-act="clear-config">Remove Supabase settings</button>`;
-  } else if (!st.householdId) {
-    sync = `<p class="hint">Signed in as <b>${esc(st.user.email)}</b>.</p>
-      <p class="hint"><b>First person:</b> create the household. Everything on this device gets uploaded.</p>
-      <button class="btn primary wide" data-act="create-household">Create household</button>
-      <p class="hint"><b>Second person:</b> enter the code from your partner's phone. (They need to add your email first.) This replaces the data on this device.</p>
-      <div class="inline"><input id="hhcode" placeholder="Household code" autocapitalize="characters"><button class="btn" data-act="join-household">Join</button></div>
-      <button class="btn wide" data-act="sign-out">Sign out</button>`;
+  } else if (!st.familyId) {
+    sync = `${st.error ? `<p class="neg">${esc(st.error)}</p>` : ''}
+      <p class="hint">Pick a <b>family code</b> that only the two of you know: it's the password to your shared budget. Spaces, dashes and capitals don't matter.</p>
+      <div class="inline"><input id="famcode" placeholder="e.g. otter-maple-lantern-river-27" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off"></div>
+      <button class="link" data-act="suggest-code">Make one for me</button>
+      <p class="hint"><b>First phone:</b> Start a family. Everything on this phone gets uploaded.</p>
+      <button class="btn primary wide" data-act="start-family">Start a family</button>
+      <p class="hint"><b>Second phone:</b> enter the same code and join. The family's budget replaces what's on this phone.</p>
+      <button class="btn wide" data-act="join-family">Join family</button>
+      ${st.builtIn ? '' : '<button class="btn wide" data-act="clear-config">Remove Supabase settings</button>'}`;
   } else {
-    sync = `<p class="ok">✓ Syncing as <b>${esc(st.user.email)}</b>${st.pending ? ` · ${st.pending} change${st.pending === 1 ? '' : 's'} waiting to upload` : ''}</p>
+    const code = Sync.savedCode();
+    sync = `<p class="ok">✓ Synced with your family${st.pending ? ` · ${st.pending} change${st.pending === 1 ? '' : 's'} waiting to upload` : ''}</p>
       ${st.error ? `<p class="neg">${esc(st.error)}</p>` : ''}
-      <p class="hint">Household code: <b class="code">${esc(st.householdId)}</b></p>
-      <div class="sub">Who can access it:</div>
-      <ul class="rows">${st.members.map((m) => `<li class="row"><div class="grow">${esc(m)}</div>${m !== st.user.email ? `<button class="link" data-act="remove-member" data-email="${esc(m)}">remove</button>` : ''}</li>`).join('')}</ul>
-      <div class="inline"><input id="newmember" type="email" placeholder="Partner's email"><button class="btn" data-act="add-member">Add</button></div>
-      <div class="inline"><button class="btn" data-act="sync-now">Sync now</button><button class="btn" data-act="leave-household">Stop syncing on this device</button></div>`;
+      ${code ? `<p class="hint">Family code: <b class="code reveal" data-act="reveal-code" data-code="${esc(code)}">tap to show</b></p>` : ''}
+      <div class="sub">Phones in this family:</div>
+      <ul class="rows">${st.members
+        .map(
+          (m) => `<li class="row"><div class="grow"><div>${esc(m.name || 'Phone')}${m.user_id === st.userId ? ' <span class="pill">this phone</span>' : ''}</div><div class="sub">joined ${esc(D.short(String(m.joined_at).slice(0, 10)))}</div></div>
+          ${m.user_id !== st.userId ? `<button class="link" data-act="remove-device" data-id="${esc(m.user_id)}" data-name="${esc(m.name || 'this phone')}">disconnect</button>` : ''}</li>`,
+        )
+        .join('')}</ul>
+      <div class="inline"><button class="btn" data-act="sync-now">Sync now</button><button class="btn" data-act="leave-family">Leave family on this phone</button></div>`;
   }
 
   view.innerHTML = `
@@ -580,7 +580,7 @@ function renderSettings() {
       </div>
       <button class="btn danger wide" data-act="reset">Erase all data</button>
     </section>
-    <p class="footer-note">Budget App · data saved ${st.householdId ? 'to your shared household' : 'on this device'}</p>`;
+    <p class="footer-note">Budget App · data saved ${st.familyId ? 'and shared with your family' : 'on this device only'}</p>`;
 
   view.querySelectorAll('[data-setting]').forEach((el) => el.addEventListener('change', () => onSetting(el)));
   document.getElementById('importfile').addEventListener('change', importBackup);
@@ -990,35 +990,29 @@ document.addEventListener('click', async (e) => {
       case 'clear-config':
         if (confirm('Disconnect Supabase on this device?')) { Sync.clearConfig(); location.reload(); }
         return;
-      case 'send-code':
-        el.disabled = true;
-        await Sync.sendCode(document.getElementById('email').value);
-        return toast('Check your email for the code');
-      case 'verify-code':
-        el.disabled = true;
-        await Sync.verifyCode(document.getElementById('otp').value);
-        return toast('Signed in');
-      case 'cancel-code': return Sync.cancelCode();
       case 'sync-now':
         await Sync.refresh();
         return toast(Sync.status.pending ? 'Still offline — will retry' : 'Up to date');
-      case 'sign-out': return await Sync.signOut();
-      case 'create-household':
-        el.disabled = true;
-        await Sync.createHousehold();
-        return toast('Household created — now add your partner\'s email');
-      case 'join-household':
-        if (!confirm('Joining replaces the data on this device with the shared household. Continue?')) return;
-        await Sync.joinHousehold(document.getElementById('hhcode').value);
-        return toast('Joined! You\'re now sharing a budget.');
-      case 'add-member':
-        await Sync.addMember(document.getElementById('newmember').value);
-        return toast('Added. They can now join with the household code.');
-      case 'remove-member':
-        if (confirm(`Remove ${el.dataset.email}?`)) await Sync.removeMember(el.dataset.email);
+      case 'suggest-code':
+        document.getElementById('famcode').value = Sync.suggestCode();
         return;
-      case 'leave-household':
-        if (confirm('Stop syncing on this device? Your data stays here as a copy.')) Sync.leaveHousehold();
+      case 'start-family':
+        el.disabled = true;
+        await Sync.startFamily(document.getElementById('famcode').value, me());
+        return toast('Family started! Enter the same code on the other phone and tap Join family.');
+      case 'join-family':
+        if (!confirm('Joining replaces the budget on this phone with your family\'s shared budget. Continue?')) return;
+        el.disabled = true;
+        await Sync.joinFamily(document.getElementById('famcode').value, me());
+        return toast("Joined! You're now sharing a budget.");
+      case 'reveal-code':
+        el.textContent = el.dataset.code;
+        return;
+      case 'remove-device':
+        if (confirm(`Disconnect ${el.dataset.name}? It can rejoin with the family code.`)) await Sync.removeDevice(id);
+        return;
+      case 'leave-family':
+        if (confirm('Stop syncing on this phone? Your budget stays here as a copy, and you can rejoin with the family code.')) await Sync.leaveFamily();
         return;
     }
   } catch (err) {
@@ -1048,7 +1042,7 @@ function render() {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'edit' && a.dataset.route === 'add')));
   const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
-  document.getElementById('sync-dot').className = Sync.status.householdId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
+  document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (r.name === 'add') renderAdd();
   else if (r.name === 'edit') renderAdd(r.id);
   else if (r.name === 'activity') renderActivity();
