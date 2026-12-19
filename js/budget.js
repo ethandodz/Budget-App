@@ -912,6 +912,12 @@ function checkingRows(state, key, todayStr) {
     spend.set(t.date, (spend.get(t.date) || 0) + t.amount);
   }
   for (const [date, amount] of spend) rows.push({ kind: 'spend', date, label: 'Debit card spending', amount: -amount, done: true });
+  // Money moved to or from savings before the budget starts still changes
+  // what's in checking, so it counts on the first day
+  if (key === firstPeriod(state)) {
+    for (const d of state.deposits || []) if (isFromSavings(d) && d.date < start) rows.push({ kind: 'savings', date: start, label: `${d.note || 'From savings'} (moved ${D.short(d.date)})`, amount: d.amount, id: d.id, done: true });
+    for (const x of state.transfers || []) if (x.date < start) rows.push({ kind: 'transfer', date: start, label: `${x.note ? `To savings · ${x.note}` : 'Moved to savings'} (moved ${D.short(x.date)})`, amount: -x.amount, id: x.id, done: true });
+  }
   for (const x of state.transfers || []) {
     if (x.date >= start && x.date <= end) rows.push({ kind: 'transfer', date: x.date, label: x.note ? `To savings · ${x.note}` : 'Moved to savings', amount: -x.amount, id: x.id, done: x.date <= todayStr });
   }

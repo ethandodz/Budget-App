@@ -850,3 +850,15 @@ test('minimum in checking: warns below it and keeps savings suggestions above it
   const next = B.checkingTimeline(s, '2027-01-21', '2027-01-21');
   assert.equal(sg.suggest, Math.min(sg.wrap.canMove, Math.max(0, Math.min(...next.rows.map((r) => r.balance)) - 50000)));
 });
+
+test('money moved from savings before the budget starts counts on the first day', async () => {
+  const s = normalize({ settings: { periodMode: 'paycheck', periodAnchor: '2026-12-24', trendStart: '2026-12-24', startBalance: 0, minChecking: 0 },
+    incomes: [{ id: 'p', name: 'Pay', amount: 272159, frequency: 'biweekly', anchorDate: '2026-12-24' }],
+    categories: [], accounts: [], bills: [{ id: 'm', name: 'Mortgage', amount: 400000, dueDay: 1, startPeriod: '2027-01' }] });
+  const before = B.checkingTimeline(s, '2026-12-24', '2026-12-19');
+  assert.ok(before.short > 0);
+  s.deposits.push({ id: 'x', amount: before.short, date: '2026-12-22', kind: 'From savings', note: 'From savings' });
+  const after = B.checkingTimeline(s, '2026-12-24', '2026-12-19');
+  assert.equal(after.short, 0);
+  assert.ok(after.rows.some((r) => r.kind === 'savings' && r.date === '2026-12-24'));
+});

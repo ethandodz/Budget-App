@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v30'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v31'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -1521,7 +1521,7 @@ function editStartBalance() {
   openForm({
     title: 'In checking at the start',
     values: { amount: B.hasStartBalance(S()) ? B.startBalance(S()) : null },
-    fields: [{ name: 'amount', label: `Checking balance on ${D.short(d)}`, type: 'money', hint: 'What your checking account has that morning, before that day\'s paycheck lands. Each period after that starts with what the one before ended with.' }],
+    fields: [{ name: 'amount', label: `Checking balance on ${D.short(d)}`, type: 'money', hint: 'What your checking account has that morning, before that day\'s paycheck lands. Leave out money you\'ve logged as moved to or from savings before then, since the app adds that on its own. Each period after that starts with what the one before ended with.' }],
     onSave: (v) => {
       if (v.amount === null) return 'Enter the balance (0 is fine).';
       store.setSettings({ startBalance: v.amount });
