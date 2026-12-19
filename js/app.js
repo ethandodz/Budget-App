@@ -148,7 +148,7 @@ function renderHome() {
     }
     return `<li class="row ${b.paid ? 'paid' : ''}">
       <button class="check ${b.paid ? 'on' : ''}" data-act="toggle-bill" data-id="${b.bill.id}" aria-label="${b.paid ? 'Mark unpaid' : 'Mark paid'}">${b.paid ? '✓' : ''}</button>
-      <div class="grow"><div>${esc(b.bill.name)}</div>
+      <div class="grow tap" data-act="edit-bill" data-id="${b.bill.id}"><div>${esc(b.bill.name)}</div>
         <div class="sub">${b.paid ? `Paid ${esc(D.short(b.paid.date))}${b.paid.accountId ? ` · ${esc(acctName(b.paid.accountId))}` : ''}` : `Due ${esc(D.short(b.due))}`}</div></div>
       <div class="amt">${money(b.amount)}</div>
     </li>`;
@@ -169,9 +169,10 @@ function renderHome() {
     : [];
   const fixedRows = [...ov.bills.map((b, i) => ({ due: b.due || '', html: billRows[i] })), ...cardRows].sort((a, b) => a.due.localeCompare(b.due));
   const cardTotal = sum(cardRows.length ? ov.cards : [], (c) => c.amount);
-  const fixed = fixedRows.length
+  const fixed = fixedRows.length || S().bills.length
     ? `<section class="card">
         <h2>Fixed payments <small>${money(byDue ? sum(ov.bills.filter((b) => !b.card), (b) => b.amount) + cardTotal : ov.billsTotal)} to pay this month</small></h2>
+        <a class="see-all" href="#/bills">See all ${S().bills.length} fixed payments · edit ›</a>
         ${cardRows.length ? '<p class="hint">A card bill is everything on that card last cycle: your logged purchases plus automatic charges (💳). Those are already counted above, so the card bill isn\'t counted twice. Tap a card bill to enter its real statement balance, or a 💳 charge to change this month\'s amount.</p>' : ''}
         <ul class="rows">${fixedRows.map((r) => r.html).join('')}</ul>
       </section>`
@@ -418,6 +419,42 @@ function renderActivity() {
     </section>`;
 }
 
+/* ---------- Fixed payments: every one you've entered ---------- */
+function renderBills() {
+  const bills = S().bills.slice().sort((a, b) => (a.dueDay || 0) - (b.dueDay || 0) || a.name.localeCompare(b.name));
+  const bank = bills.filter((b) => !B.billCard(S(), b));
+  const byCard = new Map();
+  for (const b of bills) {
+    const card = B.billCard(S(), b);
+    if (card) (byCard.get(card) || byCard.set(card, []).get(card)).push(b);
+  }
+  const row = (b, sub) => `<li class="row tap" data-act="edit-bill" data-id="${b.id}">
+      <div class="date-chip">${esc(ordinal(b.dueDay))}</div>
+      <div class="grow"><div>${esc(b.name)}</div><div class="sub">${sub}</div></div>
+      <div class="amt">${money(b.amount)}</div><span class="chev">›</span>
+    </li>`;
+  const bankHtml = bank.length
+    ? `<section class="card"><h2>Paid from the bank <small>${money(sum(bank, (b) => b.amount))}/mo</small></h2>
+        <ul class="rows">${bank.map((b) => row(b, `Due on the ${ordinal(b.dueDay)}${b.accountId ? ` · ${esc(acctName(b.accountId))}` : ''} · tick off on Home when paid`)).join('')}</ul></section>`
+    : '';
+  const cardHtml = [...byCard]
+    .map(
+      ([card, list]) => `<section class="card"><h2>💳 Charged to ${esc(card.name)} <small>${money(sum(list, (b) => b.amount))}/mo</small></h2>
+        <ul class="rows">${list.map((b) => row(b, `Charged on the ${ordinal(b.dueDay)} · goes on the ${esc(card.name)} statement automatically`)).join('')}</ul>
+        <button class="link" data-act="add-card-charge" data-id="${card.id}">+ Add another charge to ${esc(card.name)}</button></section>`,
+    )
+    .join('');
+  view.innerHTML = `
+    <p class="intro"><a class="link" href="#/">‹ Home</a></p>
+    <section class="card plan">
+      <div class="plan-row total"><span>${bills.length} fixed payment${bills.length === 1 ? '' : 's'} a month</span><b>${money(sum(bills, (b) => b.amount))}</b></div>
+      <p class="hint">Tap any payment to change its amount, day or how it's paid, or to delete it.</p>
+    </section>
+    ${bankHtml}${cardHtml}
+    ${bills.length ? '' : '<section class="card"><p class="empty">No fixed payments yet.</p></section>'}
+    <button class="btn primary wide" data-act="add-bill">+ Add fixed payment</button>`;
+}
+
 /* ---------- Cards ---------- */
 function stmtBlock(st, label, t, isLast) {
   const late = !st.paid && st.due < t && st.amount > 0;
@@ -624,7 +661,7 @@ function renderSettings() {
       <p class="hint">Aim for $0 here: give every dollar a job — even if that job is a "Savings" category. Paid every two weeks? Two months a year have a third paycheck, which shows up here as extra.</p>
     </section>
     ${listSection('Paychecks', 'Each paycheck (take-home, after taxes) and how often it comes. The budget counts each check in the month it lands.', income, 'add-income', 'Add paycheck')}
-    ${listSection('Fixed payments', 'Same-every-month payments: mortgage, car, insurance, phone, subscriptions. They are set aside before anything else. Ones you pay from the bank get ticked off on the Home screen; ones <b>charged automatically to a card</b> go on that card\'s statement by themselves.', bills, 'add-bill', 'Add fixed payment')}
+    ${listSection('Fixed payments <a class="link" href="#/bills">open full list ›</a>', 'Same-every-month payments: mortgage, car, insurance, phone, subscriptions. They are set aside before anything else. Ones you pay from the bank get ticked off on the Home screen; ones <b>charged automatically to a card</b> go on that card\'s statement by themselves.', bills, 'add-bill', 'Add fixed payment')}
     ${listSection('Spending categories', 'Money you spend a little at a time. Turn on <b>rollover</b> for things that are lumpy (gifts, clothes, car repairs) so quiet months save up for big ones.', cats, 'add-category', 'Add category')}
     ${listSection('Cards & accounts', 'For credit cards, enter the day the statement closes and the day the payment is due — the Cards tab uses them to show each bill.', accts, 'add-account', 'Add card or account')}
     <section class="card"><h2>Sync between phones</h2>${sync}</section>
@@ -1161,7 +1198,7 @@ function render() {
   ui.pendingRender = false;
   const r = route();
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'edit' && a.dataset.route === 'add')));
-  const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup' };
+  const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', bills: 'Fixed payments' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
@@ -1169,6 +1206,7 @@ function render() {
   else if (r.name === 'edit') renderAdd(r.id);
   else if (r.name === 'activity') renderActivity();
   else if (r.name === 'cards') renderCards();
+  else if (r.name === 'bills') renderBills();
   else if (r.name === 'settings') renderSettings();
   else renderHome();
 }

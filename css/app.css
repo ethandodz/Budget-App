@@ -247,3 +247,9 @@ input[hidden] { display: none !important; }
 .who-row .who-me { margin: 0; font-size: 13px; white-space: nowrap; }
 .avatar { width: 30px; height: 30px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; background: #e9d5ff; color: #6b21a8; }
 .avatar.me { background: var(--accent-soft); color: var(--accent); }
+
+/* fixed payments list + scrollable dialogs on small phones */
+.see-all { display: block; margin: -4px 0 8px; font-size: 14px; color: var(--accent); text-decoration: none; font-weight: 600; }
+.chev { color: var(--muted); font-size: 20px; margin-left: -2px; }
+dialog { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+.dform .actions { position: sticky; bottom: 0; background: var(--card); padding: 10px 0 12px; margin-bottom: -18px; flex-wrap: wrap; z-index: 1; }

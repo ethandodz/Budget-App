@@ -200,6 +200,10 @@ export function cardCharges(state, start, end) {
   for (const bill of state.bills) {
     const card = billCard(state, bill);
     if (!card) continue;
+    // A recurring charge has usually been hitting the card for a while
+    // before it's entered here, so count the two months before it was added:
+    // those charges are on statements you still have to pay.
+    const firstOcc = bill.startPeriod ? D.shiftPeriod(bill.startPeriod, -2) : null;
     for (let i = -1; i < 400; i++) {
       const y = s.getFullYear();
       const m = s.getMonth() + i;
@@ -207,7 +211,7 @@ export function cardCharges(state, start, end) {
       if (D.iso(first) > end) break;
       const date = D.iso(D.dateOn(y, m, bill.dueDay || 1));
       const occ = `${first.getFullYear()}-${D.pad(first.getMonth() + 1)}`;
-      if (date < start || date > end || (bill.startPeriod && occ < bill.startPeriod)) continue;
+      if (date < start || date > end || (firstOcc && occ < firstOcc)) continue;
       const override = state.transactions.find((t) => t.billId === bill.id && t.billOcc === occ) || null;
       out.push({ bill, date, occ, accountId: card.id, card, amount: override ? override.amount : bill.amount || 0, override });
     }

@@ -318,9 +318,19 @@ test('changing one month\'s card charge amount replaces it, without double count
   assert.equal(B.overview(s, '2027-02', '2026-12-19').catSpent, 0);
 });
 
-test('card charges respect the start month and short months', () => {
+test('card charges include the two months before they were added, and handle short months', () => {
   const s = chargeState({ bills: [{ id: 'ins', name: 'Insurance', amount: 9000, dueDay: 31, cardId: 'visa', startPeriod: '2027-01' }] });
-  assert.deepEqual(B.cardCharges(s, '2026-12-01', '2027-03-31').map((c) => c.date), ['2027-01-31', '2027-02-28', '2027-03-31']);
+  assert.deepEqual(B.cardCharges(s, '2026-10-01', '2027-03-31').map((c) => c.date), ['2026-11-30', '2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31']);
+});
+
+test('a card charge added today shows up in every month, not just when its bill is due', () => {
+  // added in December; Visa closes the 10th and is due the 5th
+  const s = chargeState({ bills: [{ id: 'ins', name: 'Insurance', amount: 13200, dueDay: 22, cardId: 'visa', startPeriod: '2026-12' }] });
+  for (const key of ['2026-12', '2027-01', '2027-02', '2027-03']) {
+    assert.equal(B.billStatus(s, key, '2026-12-19').filter((b) => b.bill.id === 'ins').length, 1, key);
+  }
+  // December: the Oct 22 charge (statement closed Nov 10, due Dec 5)
+  assert.equal(B.billStatus(s, '2026-12', '2026-12-19')[0].due, '2026-10-22');
 });
 
 test('the store stamps who added and who last changed each entry', async () => {
