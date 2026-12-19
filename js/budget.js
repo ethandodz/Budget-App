@@ -897,6 +897,9 @@ export function periodSwitch(state, toPay, anchor) {
  * transfers to savings, each on its date. Shows the lowest point, so you
  * know ahead of time if bills will come out before the next paycheck. */
 export const startBalance = (state) => state.settings.startBalance || 0;
+// The least you always want in checking (a cushion). Warnings and savings
+// suggestions keep checking at or above it.
+export const minChecking = (state) => Math.max(0, state.settings.minChecking || 0);
 export const hasStartBalance = (state) => state.settings.startBalance !== undefined && state.settings.startBalance !== null;
 
 function checkingRows(state, key, todayStr) {
@@ -921,18 +924,25 @@ export function checkingTimeline(state, key, todayStr = D.today()) {
   let open = startBalance(state);
   for (let k = first, i = 0; k < key && i < 400; k = D.shiftPeriod(k, 1), i++) open += sum(checkingRows(state, k, todayStr), (r) => r.amount);
   let bal = open;
-  let low = { date: null, balance: open };
-  let below = open < 0 ? D.periodRange(key, startDay(state)).start : null; // first day it's under $0
+  const min = minChecking(state);
+  // the low point counts the balance after each line (a period opens with
+  // a paycheck the same morning, so the opening balance alone isn't a low)
+  let low = null;
+  let below = null; // first day it's under the minimum
   const rows = checkingRows(state, key, todayStr).map((r) => {
     bal += r.amount;
-    if (bal < 0 && !below) below = r.date;
-    if (bal < low.balance) low = { date: r.date, balance: bal, label: r.label };
+    if (bal < min && !below) below = r.date;
+    if (!low || bal < low.balance) low = { date: r.date, balance: bal, label: r.label };
     return { ...r, balance: bal };
   });
-  const short = low.balance < 0 ? -low.balance : 0;
+  if (!low) {
+    low = { date: null, balance: open };
+    if (open < min) below = D.periodRange(key, startDay(state)).start;
+  }
+  const short = low.balance < min ? min - low.balance : 0; // what it takes to stay at the minimum
   // the paycheck that brings it back up
   const nextPay = short ? rows.find((r) => r.kind === 'pay' && r.date > low.date) || null : null;
-  return { key, open, rows, end: bal, low, short, below: short ? below : null, nextPay, isFirst: key === first };
+  return { key, open, rows, end: bal, low, short, below: short ? below : null, nextPay, isFirst: key === first, min, negative: low.balance < 0 };
 }
 
 /* ---------- What to move to savings ----------
@@ -946,15 +956,17 @@ export function savingsSuggestion(state, key, todayStr = D.today()) {
   const t = checkingTimeline(state, next, todayStr);
   const { start, end } = D.periodRange(next, startDay(state));
   const from = todayStr > start ? todayStr : start;
+  // mid-period, today's balance counts; on the first day the paycheck lands
+  // that morning, so only balances after each line count
   let balance = t.open;
   let low = null;
   for (const r of t.rows) {
     if (r.date < from) { balance = r.balance; continue; }
-    if (!low) low = { date: from, balance };
+    if (!low) low = from > start ? { date: from, balance } : { date: r.date, balance: r.balance };
     if (r.balance < low.balance) low = { date: r.date, balance: r.balance };
   }
   if (!low) low = { date: from, balance: t.end };
-  const safe = Math.max(0, low.balance);
+  const safe = Math.max(0, low.balance - minChecking(state));
   const suggest = from > end ? w.canMove : Math.min(w.canMove, safe);
   const nextPay = suggest < w.canMove ? t.rows.find((r) => r.kind === 'pay' && r.date > low.date) || null : null;
   return { wrap: w, suggest, rest: w.canMove - suggest, low, nextPay };

@@ -833,3 +833,20 @@ test('savings suggestion: everything under budget, but keep enough for bills bef
   assert.equal(sg2.suggest, Math.max(0, Math.min(...t2.rows.map((r) => r.balance))));
   assert.equal(sg2.nextPay.date, '2027-02-04');
 });
+
+test('minimum in checking: warns below it and keeps savings suggestions above it', () => {
+  const s = payState({
+    settings: { members: ['A', 'B'], monthStartDay: 1, periodMode: 'paycheck', periodAnchor: '2026-12-24', trendStart: '2026-12-24', startBalance: 0, minChecking: 50000 },
+    bills: [{ id: 'm', name: 'Mortgage', amount: 222478, dueDay: 1 }],
+  });
+  // Dec 24 +2500 -> 2500; Jan 1 −2224.78 -> 275.22: above $0 but below the $500 minimum
+  const t = B.checkingTimeline(s, '2026-12-24', '2026-12-20');
+  assert.equal(t.low.balance, 27522);
+  assert.equal(t.negative, false);
+  assert.equal(t.below, '2027-01-01');
+  assert.equal(t.short, 50000 - 27522);
+  // savings suggestion leaves the minimum
+  const sg = B.savingsSuggestion(s, '2026-12-24', '2027-01-21');
+  const next = B.checkingTimeline(s, '2027-01-21', '2027-01-21');
+  assert.equal(sg.suggest, Math.min(sg.wrap.canMove, Math.max(0, Math.min(...next.rows.map((r) => r.balance)) - 50000)));
+});

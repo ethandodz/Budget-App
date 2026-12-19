@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v27'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v28'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -207,7 +207,7 @@ function renderHome() {
     ${(() => {
       if (isPast) return '';
       const tl = B.checkingTimeline(S(), key);
-      return tl.short ? `<a class="alert alert-link" href="#/" data-act="scroll-inout">⚠️ Checking goes below $0 on ${esc(D.short(tl.below))} (down to <b>−${money(tl.short)}</b>)${tl.nextPay ? ` before your ${esc(D.short(tl.nextPay.date))} paycheck` : ''}. <u>See why</u></a>` : '';
+      return tl.short ? `<a class="alert alert-link" href="#/" data-act="scroll-inout">⚠️ Checking goes below ${tl.min ? `your ${money(tl.min)} minimum` : '$0'} on ${esc(D.short(tl.below))} (down to <b>${tl.low.balance < 0 ? '−' : ''}${money(Math.abs(tl.low.balance))}</b>)${tl.nextPay ? ` before your ${esc(D.short(tl.nextPay.date))} paycheck` : ''}. <u>See why</u></a>` : '';
     })()}
     ${setup}
     ${pastDue}
@@ -890,6 +890,12 @@ function renderSettings() {
       <p class="hint"><b>Bill is due</b>: what you put on a card becomes a fixed payment in the ${pu()} you pay it, so you plan with money you've actually been paid. <b>I buy</b>: spending counts right away.</p>
     </section>
     <section class="card">
+      <h2>Checking account</h2>
+      <p class="hint">Used for the checking balance on Home, so you know ahead of time if bills would leave you short.</p>
+      <button class="btn wide" data-act="start-balance">In checking on ${esc(D.short(B.trendStart(S())))}: ${B.hasStartBalance(S()) ? money(B.startBalance(S())) : 'not entered'} · change</button>
+      <button class="btn wide" data-act="min-checking">Always keep at least: ${B.minChecking(S()) ? money(B.minChecking(S())) : 'no minimum'} · change</button>
+    </section>
+    <section class="card">
       <h2>Budget starts</h2>
       <p class="hint">Anything before this is ignored, and the money-over-time graph starts at $0 on this day.</p>
       <button class="btn wide" data-act="trend-start">${esc(D.parse(B.trendStart(S())).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }))} · change</button>
@@ -1374,21 +1380,23 @@ function inOutCard(key) {
       <div class="amts"><div class="amt">${bal(t.open)}</div></div></li>`;
   const alert = t.short
     ? `<div class="alert">
-        <div><b>⚠️ Checking runs short.</b> It goes below $0 on <b>${esc(D.short(t.below))}</b>${t.low.date !== t.below ? ` and gets down to <b class="neg">${bal(t.low.balance)}</b> on ${esc(D.short(t.low.date))}` : ` (<b class="neg">${bal(t.low.balance)}</b>)`}${t.nextPay ? `, before your ${esc(D.short(t.nextPay.date))} paycheck` : ''}. Move ${money(t.short)} from savings by ${esc(D.short(t.below))}, or pay something later.</div>
+        <div><b>⚠️ Checking runs ${t.negative ? 'short' : 'low'}.</b> It goes below ${t.min ? `your ${money(t.min)} minimum` : '$0'} on <b>${esc(D.short(t.below))}</b>${t.low.date !== t.below ? ` and gets down to <b class="${t.negative ? 'neg' : 'warn'}">${bal(t.low.balance)}</b> on ${esc(D.short(t.low.date))}` : ` (<b class="${t.negative ? 'neg' : 'warn'}">${bal(t.low.balance)}</b>)`}${t.nextPay ? `, before your ${esc(D.short(t.nextPay.date))} paycheck` : ''}. Move ${money(t.short)} from savings by ${esc(D.short(t.below))}, or pay something later.</div>
         <button class="btn primary wide" data-act="cover-savings" data-key="${key}" data-amount="${t.short}" data-date="${t.below}">Cover ${money(t.short)} from savings</button>
       </div>`
     : t.low.date
-      ? `<div class="sub flow">✓ Checking stays above $0 · lowest <b>${bal(t.low.balance)}</b> on ${esc(D.short(t.low.date))}</div>`
+      ? `<div class="sub flow">✓ Checking stays above ${t.min ? `your ${money(t.min)} minimum` : '$0'} · lowest <b>${bal(t.low.balance)}</b> on ${esc(D.short(t.low.date))}</div>`
       : '';
+  const minLine = `<button class="link min-line" data-act="min-checking">${t.min ? `Always keep at least ${money(t.min)} in checking · change` : 'Set a minimum to always keep in checking'}</button>`;
   return `<section class="card" id="inout">
     <h2>Checking balance · ${esc(pName(key))}</h2>
     ${needStart ? `<p class="hint">Enter what's in checking on ${esc(D.short(start))}, before that day's paycheck, so these balances are real.</p>` : ''}
     ${alert}
+    ${minLine}
     <ul class="rows">${openRow}${t.rows
-      .map((i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''} ${i.balance < 0 ? 'short' : ''} ${i.date < today ? 'past' : ''}" ${act(i)}>
+      .map((i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''} ${i.balance < 0 ? 'short' : i.balance < t.min ? 'low' : ''} ${i.date < today ? 'past' : ''}" ${act(i)}>
         <div class="date-chip">${esc(D.short(i.date))}</div>
         <div class="grow"><div>${esc(i.label)}</div><div class="sub">${sub(i)}</div></div>
-        <div class="amts"><div class="amt ${i.amount > 0 ? 'pos' : ''}">${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}</div><div class="bal ${i.balance < 0 ? 'neg' : ''}">${bal(i.balance)}</div></div></li>`)
+        <div class="amts"><div class="amt ${i.amount > 0 ? 'pos' : ''}">${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}</div><div class="bal ${i.balance < 0 ? 'neg' : i.balance < t.min ? 'warn' : ''}">${bal(i.balance)}</div></div></li>`)
       .join('')}</ul>
     <div class="plan">
       <div class="plan-row"><span>Starts with</span><b>${bal(t.open)}</b></div>
@@ -1399,6 +1407,20 @@ function inOutCard(key) {
     <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
     <p class="hint">The right-hand number is what's left in checking after each line. It counts paychecks, bills, card bills, purchases you log on your debit card and transfers to savings. ${B.cardMode(S()) === 'due' ? `Card bills still adding up grow as you use the card.` : ''}</p>
   </section>`;
+}
+
+// The least you always want in checking
+function editMinChecking() {
+  openForm({
+    title: 'Minimum in checking',
+    values: { amount: B.minChecking(S()) || null },
+    fields: [{ name: 'amount', label: 'Always keep at least', type: 'money', hint: 'A cushion you never want to dip below. The app warns you ahead of time if bills would take checking under it, and suggestions for savings leave it in checking. Leave empty for no minimum.' }],
+    onSave: (v) => {
+      if (v.amount !== null && v.amount < 0) return 'Enter an amount (or leave it empty).';
+      store.setSettings({ minChecking: v.amount || 0 });
+      toast(v.amount ? `Keeping at least ${money(v.amount)} in checking` : 'No minimum');
+    },
+  });
 }
 
 // What was in checking when the budget started
@@ -1700,7 +1722,7 @@ function renderMeeting() {
   // talking points
   const talk = [];
   const tl = B.checkingTimeline(S(), key, today);
-  if (tl.short) talk.push(`<li class="row tap" data-act="cover-savings" data-key="${key}" data-amount="${tl.short}" data-date="${tl.below}"><span class="tp-ic">⚠️</span><div class="grow"><div>Checking goes below $0 on ${esc(D.short(tl.below))} (down to <b class="neg">−${money(tl.short)}</b>)</div><div class="sub">${tl.nextPay ? `Before the ${esc(D.short(tl.nextPay.date))} paycheck. ` : ''}Tap to cover it from savings, or plan to pay something later.</div></div></li>`);
+  if (tl.short) talk.push(`<li class="row tap" data-act="cover-savings" data-key="${key}" data-amount="${tl.short}" data-date="${tl.below}"><span class="tp-ic">⚠️</span><div class="grow"><div>Checking goes below ${tl.min ? `your ${money(tl.min)} minimum` : '$0'} on ${esc(D.short(tl.below))} (down to <b class="${tl.negative ? 'neg' : 'warn'}">${tl.low.balance < 0 ? '−' : ''}${money(Math.abs(tl.low.balance))}</b>)</div><div class="sub">${tl.nextPay ? `Before the ${esc(D.short(tl.nextPay.date))} paycheck. ` : ''}Tap to cover it from savings, or plan to pay something later.</div></div></li>`);
   for (const i of m.pastDue) talk.push(`<li class="row"><span class="tp-ic">⏰</span><div class="grow"><div>${esc(i.label)} isn't ticked off</div><div class="sub">Was due ${esc(D.short(i.date))} · ${money(-i.amount)}</div></div></li>`);
   for (const c of m.over) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🔴</span><div class="grow"><div>${esc(c.cat.name)} is <b class="neg">${money(-c.remaining)} over</b></div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)}</div></div></li>`);
   for (const c of m.fast) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🟠</span><div class="grow"><div>${esc(c.cat.name)} is going fast</div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)} · ${money(c.remaining)} left for ${m.daysLeft} days</div></div></li>`);
@@ -1911,7 +1933,7 @@ function coverFromSavings(key, amount, by) {
     saveLabel: 'Save',
     values: { amount, date: t < start ? start : t > end ? end : t, note: '' },
     fields: [
-      { name: 'amount', label: 'Amount moved from savings to checking', type: 'money', hint: `${money(amount)} keeps checking at $0 or above${by ? `. Move it by ${D.short(by)}` : ''}. Move more if you want some cushion.` },
+      { name: 'amount', label: 'Amount moved from savings to checking', type: 'money', hint: `${money(amount)} keeps checking at ${B.minChecking(S()) ? `your ${money(B.minChecking(S()))} minimum` : '$0'} or above${by ? `. Move it by ${D.short(by)}` : ''}.` },
       { name: 'date', label: 'Date', type: 'date' },
       { name: 'note', label: 'Note (optional)', placeholder: 'e.g. From emergency fund' },
     ],
@@ -2006,7 +2028,7 @@ function saveBox(key) {
   }
   return `<div class="save-box">
     <p class="save-line">Move <b>${money(sg.suggest)}</b> to savings${w.moved ? ` (${money(w.moved)} already moved)` : ''}.</p>
-    ${sg.rest > 0 ? `<p class="hint">${money(w.canMove)} is left over, but keep ${money(sg.rest)} in checking so the bills on ${esc(D.short(sg.low.date))} are covered${sg.nextPay ? `, and move it after your ${esc(D.short(sg.nextPay.date))} paycheck` : ''}.</p>` : ''}
+    ${sg.rest > 0 ? `<p class="hint">${money(w.canMove)} is left over, but keep ${money(sg.rest)} in checking so the bills on ${esc(D.short(sg.low.date))} are covered${B.minChecking(S()) ? ` and you stay above your ${money(B.minChecking(S()))} minimum` : ''}${sg.nextPay ? `, and move it after your ${esc(D.short(sg.nextPay.date))} paycheck` : ''}.</p>` : ''}
     ${done}
     <button class="btn primary wide" data-act="add-transfer" data-period="${key}" data-amount="${sg.suggest}">I moved ${money(sg.suggest)} to savings</button>
     <button class="link" data-act="add-transfer" data-period="${key}">Moved a different amount</button>
@@ -2227,6 +2249,7 @@ document.addEventListener('click', async (e) => {
       case 'add-on': return addOn(el.dataset.date, el.dataset.cat);
       case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount), el.dataset.date);
       case 'start-balance': return editStartBalance();
+      case 'min-checking': return editMinChecking();
       case 'scroll-inout': e.preventDefault(); return document.getElementById('inout')?.scrollIntoView({ behavior: 'smooth' });
       case 'cal-goto': ui.calMonth = el.dataset.date.slice(0, 7); ui.calDay = el.dataset.date; return go('#/calendar');
       case 'trend-range': ui.trendRange = el.dataset.range; return render();

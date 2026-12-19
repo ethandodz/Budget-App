@@ -190,3 +190,9 @@ spend plus income you never budgeted) is what to move to savings:
 
 During the period, Home and the meeting say how much will go to savings if
 you stay on budget (the money that isn't planned).
+
+**Minimum in checking:** Setup → Checking account → "Always keep at least" (or
+the link on Home's checking card). Warnings then say when checking would go
+below that amount (orange below the minimum, red below $0), "Cover from
+savings" brings it back up to the minimum, and savings suggestions leave it in
+checking.

@@ -479,3 +479,7 @@ a.alert-link { text-decoration: none; }
 .save-box .link { display: block; margin: 8px auto 0; }
 .wrap-banner .btn { margin-top: 10px; flex-basis: 100%; }
 .wrap-banner { flex-wrap: wrap; }
+.amts .bal.warn { color: var(--warn); font-weight: 600; }
+.row.low .date-chip { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.min-line { display: block; margin: 0 0 6px; font-size: 13px; }
+section.card > .btn.wide + .btn.wide { margin-top: 8px; }
