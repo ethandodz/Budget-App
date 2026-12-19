@@ -213,15 +213,43 @@ export function cardCharges(state, start, end) {
       const occ = `${first.getFullYear()}-${D.pad(first.getMonth() + 1)}`;
       if (date < start || date > end || (firstOcc && occ < firstOcc)) continue;
       const override = state.transactions.find((t) => t.billId === bill.id && t.billOcc === occ) || null;
-      out.push({ bill, date, occ, accountId: card.id, card, amount: override ? override.amount : bill.amount || 0, override });
+      const amount = override ? override.amount : billEstimate(state, bill, occ);
+      out.push({ bill, date, occ, accountId: card.id, card, amount, override, estimated: !override && !!bill.varies });
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/* For a payment whose amount changes month to month (bill.varies), the
+ * planned amount is the average of its last 3 real amounts before `before`
+ * ("YYYY-MM": a budget month for bank bills, a charge month for card
+ * charges). Real amounts are payments, card-charge amounts you entered, and
+ * bill amounts typed in before paying. Until there are any, it's the typical
+ * amount you entered. */
+export function billEstimate(state, bill, before) {
+  const typical = bill.amount || 0;
+  if (!bill.varies) return typical;
+  const seen = new Map();
+  for (const t of state.transactions) {
+    const k = t.billId === bill.id ? t.billOcc || t.billPeriod : null;
+    if (k && k < before) seen.set(k, t.amount);
+  }
+  for (const a of state.billAmounts || []) {
+    if (a.billId === bill.id && a.period < before && !seen.has(a.period)) seen.set(a.period, a.amount);
+  }
+  if (!seen.size) return typical;
+  const last = [...seen].sort((x, y) => y[0].localeCompare(x[0])).slice(0, 3);
+  return Math.round(sum(last, (x) => x[1]) / last.length);
+}
+
+export const billAmountId = (billId, period) => `${billId}_${period}`;
+
 /* Fixed bills for a budget month. Each entry: { bill, due, amount, paid,
- * card, charged, occ }. `paid` is the payment transaction for bank bills;
- * card charges count as done once their charge date has passed. */
+ * card, charged, occ, estimated, entered }. `paid` is the payment
+ * transaction for bank bills; card charges count as done once their charge
+ * date has passed. `estimated` means the amount is a guess (it varies and
+ * the real amount isn't known yet); `entered` is a bill amount typed in
+ * before paying. */
 export function billStatus(state, key, todayStr = D.today()) {
   const sd = startDay(state);
   const periodOf = makePeriodOf(state);
@@ -234,13 +262,15 @@ export function billStatus(state, key, todayStr = D.today()) {
     if (card) {
       for (const c of charges) {
         if (c.bill !== bill || periodOf({ accountId: card.id, date: c.date }) !== key) continue;
-        out.push({ bill, due: c.date, amount: c.amount, paid: c.override, card, occ: c.occ, charged: c.date <= todayStr, adjusted: !!c.override });
+        out.push({ bill, due: c.date, amount: c.amount, paid: c.override, card, occ: c.occ, charged: c.date <= todayStr, adjusted: !!c.override, estimated: c.estimated, entered: null });
       }
       continue;
     }
     if (bill.startPeriod && bill.startPeriod > key) continue;
     const paid = state.transactions.find((t) => t.billId === bill.id && t.billPeriod === key) || null;
-    out.push({ bill, due: billDueInPeriod(bill, key, sd), amount: paid ? paid.amount : bill.amount || 0, paid, card: null, charged: false });
+    const entered = (state.billAmounts || []).find((a) => a.id === billAmountId(bill.id, key)) || null;
+    const amount = paid ? paid.amount : entered ? entered.amount : billEstimate(state, bill, key);
+    out.push({ bill, due: billDueInPeriod(bill, key, sd), amount, paid, card: null, charged: false, estimated: !paid && !entered && !!bill.varies, entered });
   }
   return out.sort((a, b) => (a.due || '').localeCompare(b.due || ''));
 }
@@ -296,7 +326,7 @@ export function upcoming(state, todayStr, days = 31) {
     for (const b of billStatus(state, key, todayStr)) {
       if (b.card || b.paid || !b.due || b.due > end) continue;
       if (b.due < todayStr && key !== cur) continue;
-      items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.bill.amount, overdue: b.due < todayStr });
+      items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.amount, estimate: b.estimated, overdue: b.due < todayStr });
     }
   }
   for (const acct of state.accounts.filter((a) => a.type === 'credit')) {

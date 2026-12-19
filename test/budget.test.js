@@ -351,3 +351,59 @@ test('the store stamps who added and who last changed each entry', async () => {
   assert.equal(t3.updatedBy, 'Sam');
   assert.equal(t3.updatedAt, t2.updatedAt);
 });
+
+/* ---------- payments whose amount changes (electric, water…) ---------- */
+
+const electric = (over = {}) =>
+  base({
+    bills: [{ id: 'elec', name: 'Electric', amount: 15000, dueDay: 20, varies: true, startPeriod: '2026-08' }],
+    ...over,
+  });
+const paidElec = (period, amount) => ({ id: `p${period}`, billId: 'elec', billPeriod: period, amount, date: `${period}-20` });
+
+test('a varying bill starts at its typical amount, marked as an estimate', () => {
+  const b = B.billStatus(electric(), '2026-12')[0];
+  assert.equal(b.amount, 15000);
+  assert.equal(b.estimated, true);
+});
+
+test('its estimate is the average of the last 3 real amounts', () => {
+  const s = electric({ transactions: [paidElec('2026-08', 90000), paidElec('2026-09', 12000), paidElec('2026-10', 18000), paidElec('2026-11', 21000)] });
+  const b = B.billStatus(s, '2026-12')[0];
+  assert.equal(b.amount, 17000); // (12000 + 18000 + 21000) / 3 — August is too old
+  assert.equal(b.estimated, true);
+  assert.equal(B.overview(s, '2026-12').billsTotal, 17000);
+  // a fixed (non-varying) bill ignores history
+  const fixed = normalize({ ...s, bills: [{ ...s.bills[0], varies: false }] });
+  assert.equal(B.billStatus(fixed, '2026-12')[0].amount, 15000);
+});
+
+test('typing in this month\'s bill replaces the estimate; paying replaces both', () => {
+  const s = electric({
+    transactions: [paidElec('2026-11', 21000)],
+    billAmounts: [{ id: B.billAmountId('elec', '2026-12'), billId: 'elec', period: '2026-12', amount: 18342 }],
+  });
+  let b = B.billStatus(s, '2026-12')[0];
+  assert.deepEqual([b.amount, b.estimated, !!b.entered], [18342, false, true]);
+  // entered amounts feed future estimates too
+  assert.equal(B.billStatus(s, '2027-01')[0].amount, Math.round((21000 + 18342) / 2));
+  s.transactions.push(paidElec('2026-12', 18500));
+  b = B.billStatus(s, '2026-12')[0];
+  assert.deepEqual([b.amount, b.estimated], [18500, false]);
+  // upcoming shows the real/entered amount
+  const s2 = electric({ billAmounts: [{ id: 'elec_2026-12', billId: 'elec', period: '2026-12', amount: 18342 }] });
+  assert.equal(B.upcoming(s2, '2026-12-10', 20).find((i) => i.label === 'Electric').amount, 18342);
+});
+
+test('a varying card charge estimates from its past charged amounts', () => {
+  const s = dueState({
+    bills: [{ id: 'gas', name: 'Gas utility', amount: 6000, dueDay: 15, cardId: 'visa', varies: true, startPeriod: '2026-12' }],
+    transactions: [
+      { id: 'o1', billId: 'gas', billOcc: '2026-10', amount: 4000, date: '2026-10-15', accountId: 'visa', categoryId: null },
+      { id: 'o2', billId: 'gas', billOcc: '2026-11', amount: 8000, date: '2026-11-15', accountId: 'visa', categoryId: null },
+    ],
+  });
+  const dec = B.cardCharges(s, '2026-12-01', '2026-12-31')[0];
+  assert.deepEqual([dec.amount, dec.estimated], [6000, true]); // (4000 + 8000) / 2
+  assert.equal(B.statementInfo(s, s.accounts[0], '2027-01-10').tracked, 6000);
+});

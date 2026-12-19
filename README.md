@@ -23,6 +23,8 @@ The **Cards** tab shows each card's last statement (due date, Mark paid) and the
 
 **Bills you know are coming.** Fixed bills are taken out of your income before anything else, so "Left to spend" is money you can actually spend. Tick each bill off when it's paid (you can enter the real amount if it varies). **Coming up** shows the next 31 days of money coming in (paydays) and going out (bills, card payments).
 
+**Bills whose amount changes (electric, water, gas).** When adding the payment, tick **Amount changes each month**. Until the month's real bill arrives, the budget uses an estimate (marked "≈"): the average of the last 3 months you actually paid or entered, or the typical amount you gave if there's no history yet. When the bill comes, tap the payment on Home and type the amount; "Left to spend" updates right away, and **Use estimate** undoes it. Tick it off when you pay. This works for bills paid from the bank and for ones charged automatically to a card.
+
 **Paycheck-to-paycheck months (optional).** In Setup, set "Budget month starts on day" to your payday (for example the 15th) and every month runs from payday to payday.
 
 ## Who did what
