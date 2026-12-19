@@ -223,3 +223,12 @@ dialog::backdrop { background: rgb(0 0 0 / 40%); }
   opacity: 0; pointer-events: none; transition: .25s; max-width: calc(100% - 32px); text-align: center; z-index: 20;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* paydays & card bills */
+.hero-pay { margin-top: 8px; font-size: 14px; background: rgb(255 255 255 / 14%); border-radius: 10px; padding: 6px 10px; display: inline-block; }
+.row.payday .date-chip { background: color-mix(in srgb, var(--pos) 16%, transparent); color: var(--pos); }
+.land-hint { margin: -4px 0 12px; }
+.land-hint:empty { display: none; }
+.field[hidden] { display: none; }
+.grow.tap { cursor: pointer; }
+.flow { margin: -6px 0 6px; }

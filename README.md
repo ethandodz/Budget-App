@@ -6,11 +6,16 @@ A simple shared budget for two people. Log every purchase from your phone, and i
 
 **Months where spending varies.** Each spending category gets a monthly amount. Turn on **rollover** for lumpy categories (gifts, clothes, car repairs): money you don't spend carries into next month, and overspending comes out of next month. Quiet months save up for expensive ones.
 
-**Credit card due dates that don't line up with the month.** The budget counts a purchase in the month you *made* it, whichever card you used and whenever that card is due. Separately, the **Cards** tab uses each card's statement-closing day and due day to show:
-- the last statement balance and when it's due (with a "Mark paid" button)
-- the open cycle: what's on the card so far and when that will be due
+**Knowing when you get paid.** Add each paycheck with its schedule: weekly, every 2 weeks, twice a month (e.g. the 15th and last day), or monthly. For twice-a-month and monthly pay you can say that a weekend payday is paid the Friday before. Each month's income is the paychecks that actually land in it, so months with a third biweekly paycheck show the extra money. The Home screen shows your next payday, and **Coming up** lists paydays alongside bills.
 
-**Bills you know are coming.** Fixed bills are taken out of your income before anything else, so "Left to spend" is money you can actually spend. Tick each bill off on the Home screen when it's paid (you can enter the real amount if it varies). The **Coming up** list shows every bill and card payment due in the next 31 days, so you know how much cash you'll need.
+**Credit card due dates that don't line up with the month (pay when due).** By default, a credit card purchase counts toward the budget month its **card bill is due**. Buy groceries on the Visa on Dec 3, the statement closes Dec 10 and is due Jan 5, so it counts toward **January**. When you add a purchase, the app tells you which bill it goes on and which month it counts toward.
+- Each card bill appears in that month's **Fixed payments** list, made up of last cycle's purchases, with a checkbox to mark it paid. Those purchases are already counted in the spending categories, so nothing is counted twice.
+- **Enter statement balance**: if the real statement is different (interest, fees, or purchases from before you started using the app), tap the card bill and type the real balance. The difference is taken out of that month's budget. Do this for your first card bills, since they include purchases you never logged.
+- Prefer to count card purchases the day you buy? **Setup → Credit card purchases count toward → The month I buy**.
+
+The **Cards** tab shows each card's last statement (due date, Mark paid) and the open cycle so far.
+
+**Bills you know are coming.** Fixed bills are taken out of your income before anything else, so "Left to spend" is money you can actually spend. Tick each bill off when it's paid (you can enter the real amount if it varies). **Coming up** shows the next 31 days of money coming in (paydays) and going out (bills, card payments).
 
 **Paycheck-to-paycheck months (optional).** In Setup, set "Budget month starts on day" to your payday (for example the 15th) and every month runs from payday to payday.
 

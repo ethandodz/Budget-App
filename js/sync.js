@@ -206,7 +206,7 @@ function connectHousehold() {
       snap.forEach((d) => {
         const { type, data } = d.data();
         if (type === 'settings') st.settings = data;
-        else if (st[type]) st[type].push(data);
+        else (st[type] ||= []).push(data);
       });
       store.replaceAll(st, 'remote');
     },

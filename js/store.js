@@ -4,10 +4,10 @@ import { uid } from './util.js';
 import * as D from './dates.js';
 
 const KEY = 'budget-app-data-v1';
-export const TYPES = ['categories', 'bills', 'accounts', 'incomes', 'transactions', 'stmtPaid'];
+export const TYPES = ['categories', 'bills', 'accounts', 'incomes', 'transactions', 'statements'];
 
 export function defaultSettings() {
-  return { members: ['Me', 'Partner'], monthStartDay: 1 };
+  return { members: ['Me', 'Partner'], monthStartDay: 1, cardTiming: 'due' };
 }
 
 export function defaultState() {
@@ -29,7 +29,7 @@ export function defaultState() {
     accounts: [{ id: uid(), name: 'Debit card', type: 'debit' }],
     incomes: [],
     transactions: [],
-    stmtPaid: [],
+    statements: [],
   };
 }
 
@@ -37,6 +37,12 @@ export function normalize(raw) {
   const s = { settings: { ...defaultSettings(), ...(raw?.settings || {}) } };
   delete s.settings.id;
   for (const t of TYPES) s[t] = Array.isArray(raw?.[t]) ? raw[t] : [];
+  // older versions stored paid card statements as `stmtPaid`
+  if (Array.isArray(raw?.stmtPaid)) {
+    for (const p of raw.stmtPaid) if (!s.statements.some((x) => x.id === p.id)) s.statements.push({ id: p.id, accountId: p.accountId, close: p.close, paid: true });
+  }
+  // older incomes were a plain monthly amount
+  for (const i of s.incomes) if (!i.frequency) Object.assign(i, { frequency: 'monthly', day: i.day || 1 });
   return s;
 }
 

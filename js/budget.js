@@ -5,25 +5,147 @@ import { sum } from './util.js';
 
 const startDay = (state) => state.settings.monthStartDay || 1;
 
-/* Spending counts toward the budget month of the day you SPENT it, no matter
- * which card you used or when that card's bill is due. */
-export function spentIndex(state) {
+// 'due'      – a credit card purchase counts in the budget month its card
+//              bill is due (pay-when-due / cash flow). Default.
+// 'purchase' – it counts in the month you bought it.
+export const cardMode = (state) => state.settings.cardTiming || 'due';
+
+/* ---------- Paychecks ---------- */
+
+function weekendEarly(d) {
+  const w = d.getDay();
+  return w === 6 ? D.addDays(d, -1) : w === 0 ? D.addDays(d, -2) : d;
+}
+
+/* Pay dates for one income source between start and end (inclusive).
+ * frequency: monthly (day), semimonthly (day + day2), biweekly / weekly
+ * (anchorDate = any real payday). Monthly-style paydays that land on a
+ * weekend move to the Friday before unless weekendEarly === false. */
+export function paydaysBetween(inc, start, end) {
+  const freq = inc.frequency || 'monthly';
+  const dates = new Set();
+  if (freq === 'weekly' || freq === 'biweekly') {
+    if (!inc.anchorDate) return [];
+    const step = freq === 'weekly' ? 7 : 14;
+    const k = Math.ceil(D.daysBetween(inc.anchorDate, start) / step);
+    for (let d = D.addDaysIso(inc.anchorDate, k * step); d <= end; d = D.addDaysIso(d, step)) dates.add(d);
+  } else {
+    const days = freq === 'semimonthly' ? [inc.day || 1, inc.day2 || 15] : [inc.day || 1];
+    const s = D.parse(start);
+    for (let i = -1; i < 400; i++) {
+      const base = new Date(s.getFullYear(), s.getMonth() + i, 1);
+      if (D.iso(base) > D.addDaysIso(end, 3)) break;
+      for (const day of days) {
+        let d = D.dateOn(base.getFullYear(), base.getMonth(), day);
+        if (inc.weekendEarly !== false) d = weekendEarly(d);
+        const iso = D.iso(d);
+        if (iso >= start && iso <= end) dates.add(iso);
+      }
+    }
+  }
+  return [...dates].sort().map((date) => ({ date, amount: inc.amount || 0, income: inc }));
+}
+
+export function paychecks(state, start, end) {
+  return state.incomes.flatMap((i) => paydaysBetween(i, start, end)).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function nextPayday(state, todayStr) {
+  const list = paychecks(state, todayStr, D.addDaysIso(todayStr, 62));
+  if (!list.length) return null;
+  const date = list[0].date;
+  const items = list.filter((p) => p.date === date);
+  return { date, items, amount: sum(items, (p) => p.amount) };
+}
+
+/* ---------- Credit card statements ---------- */
+
+export const stmtId = (accountId, close) => `${accountId}_${close}`;
+
+export function statementDue(acct, dateStr) {
+  const st = D.statementFor(dateStr, acct.closingDay || 1);
+  return { ...st, due: D.dueAfter(st.close, acct.dueDay || 1) };
+}
+
+/* One statement: what we tracked on it, the real balance if you typed it in
+ * from the card's statement, and whether it has been paid. */
+export function statementInfo(state, acct, close) {
+  const r = D.statementFor(close, acct.closingDay || 1);
+  const tracked = sum(
+    state.transactions.filter((t) => t.accountId === acct.id && t.date >= r.start && t.date <= r.close),
+    (t) => t.amount,
+  );
+  const rec = state.statements.find((x) => x.id === stmtId(acct.id, r.close)) || null;
+  const balance = rec && Number.isFinite(rec.balance) ? rec.balance : null;
+  return {
+    acct,
+    start: r.start,
+    close: r.close,
+    due: D.dueAfter(r.close, acct.dueDay || 1),
+    tracked,
+    balance,
+    amount: balance ?? tracked,
+    paid: !!rec?.paid,
+  };
+}
+
+// Statements of one card whose payment is due inside budget month `key`.
+export function statementsDueIn(state, acct, key) {
   const sd = startDay(state);
-  const idx = new Map(); // categoryId -> Map(periodKey -> cents)
+  const s = D.parse(D.periodRange(key, sd).start);
+  const out = [];
+  for (let n = -2; n <= 1; n++) {
+    const close = D.iso(D.dateOn(s.getFullYear(), s.getMonth() + n, acct.closingDay || 1));
+    if (D.periodKeyFor(D.dueAfter(close, acct.dueDay || 1), sd) === key) out.push(statementInfo(state, acct, close));
+  }
+  return out;
+}
+
+/* Where a credit card stands right now: the open cycle (still collecting
+ * purchases) and the last closed statement (the bill you actually owe). */
+export function cardInfo(state, acct, todayStr) {
+  const cur = D.statementFor(todayStr, acct.closingDay || 1);
+  const lastClose = D.statementFor(D.addDaysIso(cur.start, -1), acct.closingDay || 1).close;
+  return { current: statementInfo(state, acct, cur.close), last: statementInfo(state, acct, lastClose) };
+}
+
+/* ---------- Which budget month a transaction counts in ---------- */
+
+export function makePeriodOf(state) {
+  const sd = startDay(state);
+  const byDue = cardMode(state) === 'due';
+  const accts = new Map(state.accounts.map((a) => [a.id, a]));
+  return (t) => {
+    if (t.billId) return t.billPeriod;
+    const a = byDue ? accts.get(t.accountId) : null;
+    if (a && a.type === 'credit') return D.periodKeyFor(statementDue(a, t.date).due, sd);
+    return D.periodKeyFor(t.date, sd);
+  };
+}
+
+export const txPeriod = (state, t) => makePeriodOf(state)(t);
+
+function spentIndex(state) {
+  const periodOf = makePeriodOf(state);
+  const credit = new Set(state.accounts.filter((a) => a.type === 'credit').map((a) => a.id));
+  const idx = new Map(); // categoryId -> Map(periodKey -> {spent, card})
   for (const t of state.transactions) {
     if (t.billId || !t.categoryId) continue;
-    const p = D.periodKeyFor(t.date, sd);
+    const p = periodOf(t);
     let m = idx.get(t.categoryId);
     if (!m) idx.set(t.categoryId, (m = new Map()));
-    m.set(p, (m.get(p) || 0) + t.amount);
+    const e = m.get(p) || { spent: 0, card: 0 };
+    e.spent += t.amount;
+    if (credit.has(t.accountId)) e.card += t.amount;
+    m.set(p, e);
   }
   return idx;
 }
 
 /* For each category: budget, carry-over from earlier months (if rollover is
  * on), what's been spent, and what's left. Rollover lets a lumpy category
- * (gifts, car repairs, clothes) save up in quiet months and absorb big ones;
- * overspending also carries forward as a smaller amount next month. */
+ * save up in quiet months and absorb big ones; overspending also carries
+ * forward as a smaller amount next month. */
 export function categorySummaries(state, key) {
   const idx = spentIndex(state);
   return state.categories
@@ -31,18 +153,20 @@ export function categorySummaries(state, key) {
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name))
     .map((cat) => {
       const m = idx.get(cat.id) || new Map();
-      const spent = m.get(key) || 0;
+      const { spent, card } = m.get(key) || { spent: 0, card: 0 };
       let carry = 0;
       if (cat.rollover && cat.startPeriod && cat.startPeriod < key) {
         let p = cat.startPeriod;
         for (let i = 0; p < key && i < 240; i++, p = D.shiftPeriod(p, 1)) {
-          carry += (cat.budget || 0) - (m.get(p) || 0);
+          carry += (cat.budget || 0) - (m.get(p)?.spent || 0);
         }
       }
       const available = (cat.budget || 0) + carry;
-      return { cat, budget: cat.budget || 0, carry, spent, available, remaining: available - spent };
+      return { cat, budget: cat.budget || 0, carry, spent, fromCards: card, available, remaining: available - spent };
     });
 }
+
+/* ---------- Fixed bills ---------- */
 
 export function billDueInPeriod(bill, key, sd = 1) {
   for (const n of [-1, 0, 1]) {
@@ -53,8 +177,6 @@ export function billDueInPeriod(bill, key, sd = 1) {
   return null;
 }
 
-/* Fixed bills (mortgage, car, insurance...) for a budget month, with the
- * payment transaction if it has been marked paid. */
 export function billStatus(state, key) {
   const sd = startDay(state);
   return state.bills
@@ -67,66 +189,66 @@ export function billStatus(state, key) {
     .sort((a, b) => (a.due || '').localeCompare(b.due || ''));
 }
 
+/* ---------- The month at a glance ---------- */
+
 export function overview(state, key) {
+  const { start, end } = D.periodRange(key, startDay(state));
   const cats = categorySummaries(state, key);
   const bills = billStatus(state, key);
-  const income = sum(state.incomes, (i) => i.amount);
+  const pay = paychecks(state, start, end);
+  const byDue = cardMode(state) === 'due';
+  const cards = state.accounts
+    .filter((a) => a.type === 'credit')
+    .flatMap((a) => statementsDueIn(state, a, key))
+    .sort((a, b) => a.due.localeCompare(b.due));
+  // In pay-when-due mode the itemised card purchases are already in the
+  // categories; a typed-in statement balance that differs (purchases from
+  // before you started tracking, interest, fees) is counted on top.
+  const cardAdjust = byDue ? sum(cards, (c) => (c.balance === null ? 0 : c.balance - c.tracked)) : 0;
+  const income = sum(pay, (p) => p.amount);
   const billsTotal = sum(bills, (b) => (b.paid ? b.paid.amount : b.bill.amount));
   const budgetTotal = sum(cats, (c) => c.budget);
-  const billsPaid = sum(bills.filter((b) => b.paid), (b) => b.paid.amount);
-  const billsUnpaid = sum(bills.filter((b) => !b.paid), (b) => b.bill.amount);
   return {
     cats,
     bills,
+    pay,
+    cards,
+    cardAdjust,
     income,
     billsTotal,
     budgetTotal,
     unassigned: income - billsTotal - budgetTotal,
-    catSpent: sum(cats, (c) => c.spent),
-    leftToSpend: sum(cats, (c) => c.remaining),
-    billsPaid,
-    billsUnpaid,
+    catSpent: sum(cats, (c) => c.spent) + cardAdjust,
+    leftToSpend: sum(cats, (c) => c.remaining) - cardAdjust,
+    billsPaid: sum(bills.filter((b) => b.paid), (b) => b.paid.amount),
+    billsUnpaid: sum(bills.filter((b) => !b.paid), (b) => b.bill.amount),
   };
 }
 
-export const stmtPaidId = (accountId, close) => `${accountId}_${close}`;
-
-/* Where a credit card stands right now: the open cycle (still collecting
- * purchases) and the last closed statement (the bill you actually owe). */
-export function cardInfo(state, acct, todayStr) {
-  const closingDay = acct.closingDay || 1;
-  const dueDay = acct.dueDay || 1;
-  const total = (r) =>
-    sum(state.transactions.filter((t) => t.accountId === acct.id && t.date >= r.start && t.date <= r.close), (t) => t.amount);
-  const curR = D.statementFor(todayStr, closingDay);
-  const lastR = D.statementFor(D.addDaysIso(curR.start, -1), closingDay);
-  const build = (r) => {
-    const paid = state.stmtPaid.find((p) => p.id === stmtPaidId(acct.id, r.close)) || null;
-    return { ...r, total: total(r), due: D.dueAfter(r.close, dueDay), paid };
-  };
-  return { current: build(curR), last: build(lastR) };
-}
-
-/* Everything that needs cash in the next `days` days: unpaid bills and card
- * statement payments. Card amounts for still-open cycles are "so far". */
+/* Money in and out over the next `days` days: paychecks, unpaid bills and
+ * card payments. Card amounts for still-open cycles are "so far". */
 export function upcoming(state, todayStr, days = 31) {
   const sd = startDay(state);
   const end = D.addDaysIso(todayStr, days);
   const cur = D.periodKeyFor(todayStr, sd);
   const items = [];
+  for (const p of paychecks(state, todayStr, end)) {
+    items.push({ kind: 'pay', date: p.date, label: p.income.name, amount: p.amount });
+  }
   for (const key of [cur, D.shiftPeriod(cur, 1), D.shiftPeriod(cur, 2)]) {
     for (const b of billStatus(state, key)) {
       if (b.paid || !b.due || b.due > end) continue;
       if (b.due < todayStr && key !== cur) continue;
-      items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.bill.amount, overdue: b.due < todayStr, billId: b.bill.id, period: key });
+      items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.bill.amount, overdue: b.due < todayStr });
     }
   }
   for (const acct of state.accounts.filter((a) => a.type === 'credit')) {
     const info = cardInfo(state, acct, todayStr);
-    for (const [st, estimate] of [[info.last, false], [info.current, true]]) {
-      if (st.paid || st.total <= 0 || st.due > end) continue;
-      items.push({ kind: 'card', date: st.due, label: `${acct.name} statement`, amount: st.total, estimate, overdue: st.due < todayStr, accountId: acct.id });
+    for (const [st, open] of [[info.last, false], [info.current, true]]) {
+      if (st.paid || st.amount <= 0 || st.due > end) continue;
+      items.push({ kind: 'card', date: st.due, label: `${acct.name} payment`, amount: st.amount, estimate: open, overdue: st.due < todayStr });
     }
   }
-  return items.sort((a, b) => a.date.localeCompare(b.date));
+  // paychecks first on the same day
+  return items.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'pay' ? -1 : b.kind === 'pay' ? 1 : 0));
 }

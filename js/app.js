@@ -57,13 +57,15 @@ function renderHome() {
   const isCur = key === currentPeriod();
   const { end } = D.periodRange(key, sd());
   const daysLeft = isCur ? D.daysBetween(D.today(), end) + 1 : 0;
+  const byDue = B.cardMode(S()) === 'due';
   const needsSetup = !S().incomes.length || !S().categories.some((c) => c.budget);
+  const np = B.nextPayday(S(), D.today());
 
   const setup = needsSetup
     ? `<section class="card setup">
         <h2>Let's set up your budget</h2>
         <ol>
-          <li class="${S().incomes.length ? 'done' : ''}">Add your monthly take-home pay</li>
+          <li class="${S().incomes.length ? 'done' : ''}">Add your paychecks and when you get paid</li>
           <li class="${S().bills.length ? 'done' : ''}">Add fixed bills (mortgage, car payment, insurance…)</li>
           <li class="${S().categories.some((c) => c.budget) ? 'done' : ''}">Give each spending category a monthly amount</li>
           <li class="${S().accounts.some((a) => a.type === 'credit') ? 'done' : ''}">Add your credit cards with statement &amp; due days</li>
@@ -73,16 +75,20 @@ function renderHome() {
     : '';
 
   const up = isCur ? B.upcoming(S(), D.today(), 31) : [];
+  const upIn = sum(up.filter((i) => i.kind === 'pay'), (i) => i.amount);
+  const upOut = sum(up.filter((i) => i.kind !== 'pay'), (i) => i.amount);
+  const upSub = (i) =>
+    i.kind === 'pay' ? 'Payday' : i.overdue ? 'Due date passed — paid? Tick it off below' : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement balance') : 'Bill';
   const upcoming = up.length
     ? `<section class="card">
-        <h2>Coming up <small>next 31 days · ${money(sum(up, (i) => i.amount))}</small></h2>
+        <h2>Coming up <small>next 31 days</small></h2>
+        <div class="sub flow">Coming in <b class="pos">+${money(upIn)}</b> · going out <b>−${money(upOut)}</b></div>
         <ul class="rows">${up
           .map(
-            (i) => `<li class="row ${i.overdue ? 'overdue' : ''}">
+            (i) => `<li class="row ${i.overdue ? 'overdue' : ''} ${i.kind === 'pay' ? 'payday' : ''}">
               <div class="date-chip">${esc(D.short(i.date))}</div>
-              <div class="grow"><div>${esc(i.label)}</div>
-                <div class="sub">${i.overdue ? 'Overdue' : i.kind === 'card' ? (i.estimate ? 'Open cycle — so far' : 'Statement balance') : 'Bill'}</div></div>
-              <div class="amt">${money(i.amount)}</div>
+              <div class="grow"><div>${esc(i.label)}</div><div class="sub">${upSub(i)}</div></div>
+              <div class="amt ${i.kind === 'pay' ? 'pos' : ''}">${i.kind === 'pay' ? money(i.amount, { sign: true }) : money(i.amount)}</div>
             </li>`,
           )
           .join('')}</ul>
@@ -92,6 +98,9 @@ function renderHome() {
   const cats = ov.cats
     .map((c) => {
       const left = c.remaining;
+      const parts = [`${money(c.spent)} of ${money(c.available)}`];
+      if (c.carry) parts.push(`${money(c.budget)} + ${money(c.carry)} rolled over`);
+      if (byDue && c.fromCards) parts.push(`${money(c.fromCards)} on card bills`);
       return `<li class="cat-row" data-act="cat-activity" data-id="${c.cat.id}">
         <div class="cat-top">
           <span class="dot" style="background:${esc(c.cat.color || '#888')}"></span>
@@ -99,35 +108,59 @@ function renderHome() {
           <span class="amt ${left < 0 ? 'neg' : ''}">${left < 0 ? `${money(-left)} over` : `${money(left)} left`}</span>
         </div>
         ${bar(c.spent, c.available, c.cat.color)}
-        <div class="sub">${money(c.spent)} of ${money(c.available)}${c.carry ? ` (${money(c.budget)} + ${money(c.carry)} rolled over)` : ''}</div>
+        <div class="sub">${parts.join(' · ')}</div>
       </li>`;
     })
     .join('');
+  const adjustRow = ov.cardAdjust
+    ? `<li class="cat-row" data-act="goto-cards"><div class="cat-top"><span class="dot" style="background:#94a3b8"></span>
+        <span class="grow">Card balances not itemized</span><span class="amt ${ov.cardAdjust > 0 ? 'neg' : 'pos'}">${ov.cardAdjust > 0 ? '−' : '+'}${money(Math.abs(ov.cardAdjust))}</span></div>
+        <div class="sub">Difference between the statement balances you entered and the purchases logged here</div></li>`
+    : '';
 
-  const bills = ov.bills.length
+  // Fixed payments: bills + (in pay-when-due mode) the card bills due this month
+  const billRows = ov.bills.map(
+    (b) => `<li class="row ${b.paid ? 'paid' : ''}">
+      <button class="check ${b.paid ? 'on' : ''}" data-act="toggle-bill" data-id="${b.bill.id}" aria-label="${b.paid ? 'Mark unpaid' : 'Mark paid'}">${b.paid ? '✓' : ''}</button>
+      <div class="grow"><div>${esc(b.bill.name)}</div>
+        <div class="sub">${b.paid ? `Paid ${esc(D.short(b.paid.date))}${b.paid.accountId ? ` · ${esc(acctName(b.paid.accountId))}` : ''}` : `Due ${esc(D.short(b.due))}`}</div></div>
+      <div class="amt">${money(b.paid ? b.paid.amount : b.bill.amount)}</div>
+    </li>`,
+  );
+  const cardRows = byDue
+    ? ov.cards.map((c) => {
+        const open = c.close >= D.today();
+        return {
+          due: c.due,
+          html: `<li class="row ${c.paid ? 'paid' : ''}">
+          <button class="check ${c.paid ? 'on' : ''}" data-act="toggle-stmt" data-id="${c.acct.id}" data-close="${c.close}" aria-label="${c.paid ? 'Mark unpaid' : 'Mark paid'}">${c.paid ? '✓' : ''}</button>
+          <div class="grow tap" data-act="edit-stmt" data-id="${c.acct.id}" data-close="${c.close}"><div>${esc(c.acct.name)} <span class="pill">card</span></div>
+            <div class="sub">${c.paid ? 'Paid' : `Due ${esc(D.short(c.due))}`} · ${open ? `still adding up, closes ${esc(D.short(c.close))}` : `purchases ${esc(D.short(c.start))} – ${esc(D.short(c.close))}`}${c.balance !== null ? ' · statement entered' : !c.tracked && !c.paid ? ' · <b>nothing logged — tap to enter the statement balance</b>' : ''}</div></div>
+          <div class="amt">${money(c.amount)}</div>
+        </li>`,
+        };
+      })
+    : [];
+  const fixedRows = [...ov.bills.map((b, i) => ({ due: b.due || '', html: billRows[i] })), ...cardRows].sort((a, b) => a.due.localeCompare(b.due));
+  const cardTotal = sum(cardRows.length ? ov.cards : [], (c) => c.amount);
+  const fixed = fixedRows.length
     ? `<section class="card">
-        <h2>Fixed bills <small>${money(ov.billsPaid)} paid · ${money(ov.billsUnpaid)} to go</small></h2>
-        <ul class="rows">${ov.bills
-          .map(
-            (b) => `<li class="row ${b.paid ? 'paid' : ''}">
-              <button class="check ${b.paid ? 'on' : ''}" data-act="toggle-bill" data-id="${b.bill.id}" aria-label="${b.paid ? 'Mark unpaid' : 'Mark paid'}">${b.paid ? '✓' : ''}</button>
-              <div class="grow"><div>${esc(b.bill.name)}</div>
-                <div class="sub">${b.paid ? `Paid ${esc(D.short(b.paid.date))}${b.paid.accountId ? ` · ${esc(acctName(b.paid.accountId))}` : ''}` : `Due ${esc(D.short(b.due))}`}</div></div>
-              <div class="amt">${money(b.paid ? b.paid.amount : b.bill.amount)}</div>
-            </li>`,
-          )
-          .join('')}</ul>
+        <h2>Fixed payments <small>${money(ov.billsTotal + cardTotal)} this month</small></h2>
+        ${cardRows.length ? '<p class="hint">Card bills are the purchases you logged on that card last cycle — they already count in the spending categories above. Tap one to enter the real statement balance.</p>' : ''}
+        <ul class="rows">${fixedRows.map((r) => r.html).join('')}</ul>
       </section>`
     : '';
 
+  const payCount = ov.pay.length;
   view.innerHTML = `
     ${periodNav()}
     <section class="card hero">
       <div class="hero-label">Left to spend this month</div>
       <div class="hero-amt ${ov.leftToSpend < 0 ? 'neg' : ''}">${money(ov.leftToSpend)}</div>
       ${isCur && daysLeft > 0 ? `<div class="hero-sub">≈ ${money(Math.max(0, Math.floor(ov.leftToSpend / daysLeft)))}/day for ${daysLeft} more day${daysLeft === 1 ? '' : 's'}</div>` : ''}
+      ${isCur && np ? `<div class="hero-pay">💵 Next payday <b>${esc(D.weekday(np.date))}</b>${np.date === D.today() ? ' (today!)' : ` · in ${D.daysBetween(D.today(), np.date)} day${D.daysBetween(D.today(), np.date) === 1 ? '' : 's'}`} · +${money(np.amount)}</div>` : ''}
       <div class="stats">
-        <div><span>Income</span><b>${money(ov.income)}</b></div>
+        <div><span>${payCount ? `${payCount} paycheck${payCount === 1 ? '' : 's'}` : 'Income'}</span><b>${money(ov.income)}</b></div>
         <div><span>Bills</span><b>${money(ov.billsTotal)}</b></div>
         <div><span>Budgeted</span><b>${money(ov.budgetTotal)}</b></div>
         <div><span>${ov.unassigned < 0 ? 'Over-planned' : 'Unplanned'}</span><b class="${ov.unassigned < 0 ? 'neg' : ''}">${money(ov.unassigned)}</b></div>
@@ -137,13 +170,25 @@ function renderHome() {
     ${upcoming}
     <section class="card">
       <h2>Spending <small>${money(ov.catSpent)} spent</small></h2>
-      <ul class="cats">${cats || '<li class="empty">No categories yet.</li>'}</ul>
+      <ul class="cats">${cats || '<li class="empty">No categories yet.</li>'}${adjustRow}</ul>
     </section>
-    ${bills}
+    ${fixed}
   `;
 }
 
 /* ---------- Add / edit a transaction ---------- */
+// Which budget month a purchase on this account and date counts in.
+function landing(accountId, date) {
+  const acct = store.get('accounts', accountId);
+  const key = B.txPeriod(S(), { accountId, date });
+  const label = esc(D.periodLabel(key, sd()));
+  if (acct?.type === 'credit' && B.cardMode(S()) === 'due') {
+    const st = B.statementDue(acct, date);
+    return { key, hint: `💳 Goes on the ${esc(acct.name)} bill due <b>${esc(D.short(st.due))}</b>, so it counts toward <b>${label}</b>.` };
+  }
+  return { key, hint: key === currentPeriod() ? '' : `Counts toward <b>${label}</b>.` };
+}
+
 function renderAdd(id) {
   const tx = id ? store.get('transactions', id) : null;
   if (id && !tx) return go('#/activity');
@@ -151,7 +196,8 @@ function renderAdd(id) {
   const lastAcct = localStorage.getItem('budget-last-acct');
   const v = tx || { date: D.today(), accountId: S().accounts.some((a) => a.id === lastAcct) ? lastAcct : S().accounts[0]?.id, who: me() };
   const refund = tx && tx.amount < 0;
-  const cats = B.categorySummaries(S(), D.periodKeyFor(v.date, sd()));
+  const land = landing(v.accountId, v.date);
+  const cats = B.categorySummaries(S(), land.key);
 
   view.innerHTML = `
     <form class="card add-form" id="txform" autocomplete="off">
@@ -166,7 +212,7 @@ function renderAdd(id) {
           ${cats
             .map(
               (c) => `<label class="chip"><input type="radio" name="categoryId" value="${c.cat.id}" ${v.categoryId === c.cat.id ? 'checked' : ''} required>
-                <span><i class="dot" style="background:${esc(c.cat.color || '#888')}"></i>${esc(c.cat.name)}<small class="${c.remaining < 0 ? 'neg' : ''}">${money(c.remaining)}</small></span></label>`,
+                <span><i class="dot" style="background:${esc(c.cat.color || '#888')}"></i>${esc(c.cat.name)}<small data-left="${c.cat.id}" class="${c.remaining < 0 ? 'neg' : ''}">${money(c.remaining)}</small></span></label>`,
             )
             .join('')}
         </fieldset>`
@@ -177,6 +223,7 @@ function renderAdd(id) {
         </label>
         <label>Date <input type="date" name="date" value="${esc(v.date)}" required></label>
       </div>
+      ${bill ? '' : `<p class="hint land-hint" id="landhint">${land.hint}</p>`}
       ${
         members().length > 1
           ? `<fieldset class="seg"><legend>Who</legend>${members()
@@ -195,6 +242,19 @@ function renderAdd(id) {
     </form>`;
 
   const form = document.getElementById('txform');
+  // Card purchases may land in a later budget month: keep the hint and the
+  // "left" amounts on the category chips in step with card + date.
+  const refreshLanding = () => {
+    if (bill) return;
+    const l = landing(form.accountId.value, form.date.value || D.today());
+    document.getElementById('landhint').innerHTML = l.hint;
+    for (const c of B.categorySummaries(S(), l.key)) {
+      const el = form.querySelector(`[data-left="${c.cat.id}"]`);
+      if (el) { el.textContent = money(c.remaining); el.classList.toggle('neg', c.remaining < 0); }
+    }
+  };
+  form.accountId.addEventListener('change', refreshLanding);
+  form.date.addEventListener('change', refreshLanding);
   form.onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(form);
@@ -216,8 +276,10 @@ function renderAdd(id) {
     store.put('transactions', rec);
     if (rec.accountId) localStorage.setItem('budget-last-acct', rec.accountId);
     if (!bill) {
-      const c = B.categorySummaries(S(), D.periodKeyFor(rec.date, sd())).find((x) => x.cat.id === rec.categoryId);
-      toast(`Saved ${money(amount)} · ${c.cat.name}: ${c.remaining < 0 ? `${money(-c.remaining)} over` : `${money(c.remaining)} left`}`);
+      const key = B.txPeriod(S(), rec);
+      const c = B.categorySummaries(S(), key).find((x) => x.cat.id === rec.categoryId);
+      const when = key === currentPeriod() ? '' : ` in ${D.periodLabel(key, sd())}`;
+      toast(`Saved ${money(amount)} · ${c.cat.name}: ${c.remaining < 0 ? `${money(-c.remaining)} over` : `${money(c.remaining)} left`}${when}`);
     } else toast('Saved');
     history.length > 1 && tx ? history.back() : go('#/');
   };
@@ -233,10 +295,11 @@ function renderAdd(id) {
 /* ---------- Activity ---------- */
 function renderActivity() {
   const key = period();
-  const { start, end } = D.periodRange(key, sd());
   const f = ui.filter;
+  const periodOf = B.makePeriodOf(S());
+  const byDue = B.cardMode(S()) === 'due';
   const list = S()
-    .transactions.filter((t) => (t.billId ? t.billPeriod === key : t.date >= start && t.date <= end))
+    .transactions.filter((t) => periodOf(t) === key)
     .filter((t) => (!f.cat || (f.cat === 'bills' ? t.billId : t.categoryId === f.cat)) && (!f.acct || (t.accountId || 'none') === f.acct) && (!f.who || t.who === f.who))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 
@@ -256,6 +319,7 @@ function renderActivity() {
     </div>
     <section class="card">
       <h2>${list.length} transaction${list.length === 1 ? '' : 's'} <small>${money(sum(list, (t) => t.amount))}</small></h2>
+      ${byDue && S().accounts.some((a) => a.type === 'credit') ? '<p class="hint">Credit card purchases are listed in the month their card bill is due.</p>' : ''}
       ${
         list.length
           ? [...groups]
@@ -280,35 +344,35 @@ function renderActivity() {
 }
 
 /* ---------- Cards ---------- */
+function stmtBlock(st, label, t, isLast) {
+  const late = !st.paid && st.due < t && st.amount > 0;
+  return `<div class="stmt ${st.paid ? 'paid' : ''}">
+    <div class="grow">
+      <div class="sub">${label} · purchases ${esc(D.short(st.start))} – ${esc(D.short(st.close))}${isLast ? '' : ` (closes in ${D.daysBetween(t, st.close)} days)`}</div>
+      <div class="big">${money(st.amount)}${isLast ? '' : ' <small>so far</small>'}</div>
+      ${st.balance !== null ? `<div class="sub">Statement balance you entered · ${money(st.tracked)} logged here</div>` : ''}
+      <div class="sub ${late ? 'neg' : ''}">${st.paid ? 'Paid ✓' : `Due ${esc(D.short(st.due))}${late ? ' — past due?' : ` · in ${D.daysBetween(t, st.due)} days`}`}</div>
+      <button class="link" data-act="edit-stmt" data-id="${st.acct.id}" data-close="${st.close}">${st.balance !== null ? 'Change statement balance' : 'Enter statement balance'}</button>
+    </div>
+    <button class="btn ${st.paid || !isLast ? '' : 'primary'}" data-act="toggle-stmt" data-id="${st.acct.id}" data-close="${st.close}">${st.paid ? 'Undo' : 'Mark paid'}</button>
+  </div>`;
+}
+
 function renderCards() {
   const t = D.today();
   const credit = S().accounts.filter((a) => a.type === 'credit');
   const other = S().accounts.filter((a) => a.type !== 'credit');
   const key = currentPeriod();
-  const { start, end } = D.periodRange(key, sd());
+  const periodOf = B.makePeriodOf(S());
+  const byDue = B.cardMode(S()) === 'due';
 
   const creditHtml = credit
     .map((a) => {
       const info = B.cardInfo(S(), a, t);
-      const L = info.last;
-      const C = info.current;
       return `<section class="card">
         <h2>${esc(a.name)} <button class="link" data-act="edit-account" data-id="${a.id}">edit</button></h2>
-        <div class="stmt ${L.paid ? 'paid' : ''}">
-          <div class="grow">
-            <div class="sub">Last statement · ${esc(D.short(L.start))} – ${esc(D.short(L.close))}</div>
-            <div class="big">${money(L.total)}</div>
-            <div class="sub ${!L.paid && L.due < t && L.total > 0 ? 'neg' : ''}">${L.paid ? `Paid ✓` : `Due ${esc(D.short(L.due))}${L.due < t && L.total > 0 ? ' — past due?' : ` · in ${D.daysBetween(t, L.due)} days`}`}</div>
-          </div>
-          <button class="btn ${L.paid ? '' : 'primary'}" data-act="toggle-stmt" data-id="${a.id}" data-close="${L.close}" data-amount="${L.total}">${L.paid ? 'Undo' : 'Mark paid'}</button>
-        </div>
-        <div class="stmt">
-          <div class="grow">
-            <div class="sub">Current cycle · ${esc(D.short(C.start))} – ${esc(D.short(C.close))} (closes in ${D.daysBetween(t, C.close)} days)</div>
-            <div class="big">${money(C.total)} <small>so far</small></div>
-            <div class="sub">Will be due ${esc(D.short(C.due))}</div>
-          </div>
-        </div>
+        ${stmtBlock(info.last, 'Last statement', t, true)}
+        ${stmtBlock(info.current, 'Current cycle', t, false)}
       </section>`;
     })
     .join('');
@@ -317,16 +381,51 @@ function renderCards() {
     ? `<section class="card"><h2>Other accounts <small>this budget month</small></h2><ul class="rows">${other
         .map(
           (a) => `<li class="row tap" data-act="edit-account" data-id="${a.id}"><div class="grow"><div>${esc(a.name)}</div><div class="sub">${a.type === 'cash' ? 'Cash' : 'Debit / checking'}</div></div>
-          <div class="amt">${money(sum(S().transactions.filter((x) => x.accountId === a.id && (x.billId ? x.billPeriod === key : x.date >= start && x.date <= end)), (x) => x.amount))}</div></li>`,
+          <div class="amt">${money(sum(S().transactions.filter((x) => x.accountId === a.id && periodOf(x) === key), (x) => x.amount))}</div></li>`,
         )
         .join('')}</ul></section>`
     : '';
 
   view.innerHTML = `
-    <p class="intro">Your <b>budget</b> counts spending by the day you buy something. This page shows what each card's <b>bill</b> will be, based on its own statement dates.</p>
+    <p class="intro">${
+      byDue
+        ? 'Card purchases count toward the budget month their <b>bill is due</b>, so each bill is already planned for when it arrives.'
+        : 'Your budget counts card purchases in the month you <b>buy</b>. This page shows what each bill will be.'
+    } If a statement doesn't match what you logged (interest, fees, purchases from before you started), tap <b>Enter statement balance</b>.</p>
     ${creditHtml || '<section class="card"><p class="empty">No credit cards yet.</p></section>'}
     ${otherHtml}
     <button class="btn wide" data-act="add-account">+ Add a card or account</button>`;
+}
+
+function editStatement(accountId, close) {
+  const acct = store.get('accounts', accountId);
+  const st = B.statementInfo(S(), acct, close);
+  const id = B.stmtId(accountId, close);
+  const rec = store.get('statements', id);
+  openForm({
+    title: `${acct.name} statement`,
+    values: { balance: st.balance ?? st.tracked },
+    fields: [
+      {
+        name: 'balance',
+        label: `Balance for ${D.short(st.start)} – ${D.short(st.close)}, due ${D.short(st.due)}`,
+        type: 'money',
+        hint: `You logged ${money(st.tracked)} of purchases on this card for these dates. Type the balance from the card's statement; any difference counts in ${D.periodLabel(D.periodKeyFor(st.due, sd()), sd())}'s budget. Leave it empty to use what you logged.`,
+      },
+    ],
+    onSave: (v) => {
+      if (v.balance !== null && v.balance < 0) return 'Balance cannot be negative.';
+      const next = { ...(rec || { id, accountId, close }), balance: v.balance };
+      if (next.balance === null) delete next.balance;
+      store.put('statements', next);
+    },
+  });
+}
+
+function toggleStatement(accountId, close) {
+  const id = B.stmtId(accountId, close);
+  const rec = store.get('statements', id);
+  store.put('statements', { ...(rec || { id, accountId, close }), paid: !rec?.paid });
 }
 
 /* ---------- Settings ---------- */
@@ -343,7 +442,11 @@ function renderSettings() {
   const s = S();
   const st = Sync.status;
   const income = s.incomes
-    .map((i) => `<li class="row tap" data-act="edit-income" data-id="${i.id}"><div class="grow">${esc(i.name)}</div><div class="amt">${money(i.amount)}</div></li>`)
+    .map((i) => {
+      const np = B.nextPayday({ ...s, incomes: [i] }, D.today());
+      return `<li class="row tap" data-act="edit-income" data-id="${i.id}"><div class="grow"><div>${esc(i.name)}</div>
+        <div class="sub">${esc(scheduleText(i))}${np ? ` · next ${esc(D.weekday(np.date))}` : ''}</div></div><div class="amt">${money(i.amount)}</div></li>`;
+    })
     .join('');
   const bills = s.bills
     .slice()
@@ -405,16 +508,23 @@ function renderSettings() {
         <input type="number" min="1" max="28" data-setting="monthStartDay" value="${s.settings.monthStartDay || 1}">
       </label>
       <p class="hint">Use 1 for calendar months, or your payday (e.g. 15) to budget paycheck to paycheck.</p>
+      <label>Credit card purchases count toward
+        <select data-setting="cardTiming">
+          <option value="due" ${B.cardMode(s) === 'due' ? 'selected' : ''}>The month the card bill is due</option>
+          <option value="purchase" ${B.cardMode(s) === 'purchase' ? 'selected' : ''}>The month I buy</option>
+        </select>
+      </label>
+      <p class="hint"><b>Bill is due</b>: what you put on a card this month becomes a fixed payment in the month you pay it, so you plan with money you've actually been paid. <b>I buy</b>: spending counts right away.</p>
     </section>
     <section class="card plan">
-      <h2>Monthly plan</h2>
-      <div class="plan-row"><span>Take-home income</span><b>${money(totals.income)}</b></div>
+      <h2>Plan for ${esc(D.periodLabel(currentPeriod(), sd()))}</h2>
+      <div class="plan-row"><span>Paychecks this month (${totals.pay.length})</span><b>${money(totals.income)}</b></div>
       <div class="plan-row"><span>− Fixed bills</span><b>${money(sum(s.bills, (b) => b.amount))}</b></div>
       <div class="plan-row"><span>− Spending categories</span><b>${money(totals.budgetTotal)}</b></div>
       <div class="plan-row total"><span>= Not planned yet</span><b class="${totals.income - sum(s.bills, (b) => b.amount) - totals.budgetTotal < 0 ? 'neg' : ''}">${money(totals.income - sum(s.bills, (b) => b.amount) - totals.budgetTotal)}</b></div>
-      <p class="hint">Aim for $0 here: give every dollar a job — even if that job is a "Savings" category.</p>
+      <p class="hint">Aim for $0 here: give every dollar a job — even if that job is a "Savings" category. Paid every two weeks? Two months a year have a third paycheck, which shows up here as extra.</p>
     </section>
-    ${listSection('Income', 'Monthly take-home pay (after taxes). Add each paycheck source.', income, 'add-income', 'Add income')}
+    ${listSection('Paychecks', 'Each paycheck (take-home, after taxes) and how often it comes. The budget counts each check in the month it lands.', income, 'add-income', 'Add paycheck')}
     ${listSection('Fixed bills', 'Same-every-month payments: mortgage, car, insurance, phone, subscriptions. They are set aside before anything else. Tick them off on the Home screen when paid.', bills, 'add-bill', 'Add bill')}
     ${listSection('Spending categories', 'Money you spend a little at a time. Turn on <b>rollover</b> for things that are lumpy (gifts, clothes, car repairs) so quiet months save up for big ones.', cats, 'add-category', 'Add category')}
     ${listSection('Cards & accounts', 'For credit cards, enter the day the statement closes and the day the payment is due — the Cards tab uses them to show each bill.', accts, 'add-account', 'Add card or account')}
@@ -457,6 +567,10 @@ function onSetting(el) {
     // keep "who" on old transactions in step with the rename
     if (old && ms[i] && old !== ms[i]) for (const t of S().transactions.filter((x) => x.who === old)) store.put('transactions', { ...t, who: ms[i] });
   }
+  if (k === 'cardTiming') {
+    store.setSettings({ cardTiming: el.value });
+    toast(el.value === 'due' ? 'Card purchases now count in the month the bill is due' : 'Card purchases now count in the month you buy');
+  }
   if (k === 'monthStartDay') {
     const n = Math.min(28, Math.max(1, parseInt(el.value, 10) || 1));
     store.setSettings({ monthStartDay: n });
@@ -466,6 +580,10 @@ function onSetting(el) {
 
 /* ---------- Generic dialog form ---------- */
 function fieldHtml(f, val) {
+  return `<div class="field" data-field="${f.name}">${fieldInner(f, val)}</div>`;
+}
+
+function fieldInner(f, val) {
   const id = `f_${f.name}`;
   const hint = f.hint ? `<small class="hint">${f.hint}</small>` : '';
   switch (f.type) {
@@ -525,24 +643,55 @@ function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'S
     close();
     render();
   });
+  // fields with showIf(values) only appear when relevant
+  const refresh = () => {
+    const raw = {};
+    for (const f of fields) {
+      const el = form.elements[f.name];
+      raw[f.name] = f.type === 'checkbox' ? el.checked : el.value;
+    }
+    for (const f of fields) if (f.showIf) form.querySelector(`[data-field="${f.name}"]`).hidden = !f.showIf(raw);
+  };
+  form.addEventListener('change', refresh);
+  refresh();
   dlg.showModal();
   form.querySelector('input,select')?.focus();
 }
 
 const dayErr = (n, label) => (!n || n < 1 || n > 31 ? `${label} must be a day from 1 to 31.` : null);
 
+const FREQ = { weekly: 'Every week', biweekly: 'Every 2 weeks', semimonthly: 'Twice a month', monthly: 'Once a month' };
+
+function scheduleText(i) {
+  const f = i.frequency || 'monthly';
+  if (f === 'weekly' || f === 'biweekly') return `${FREQ[f]} on ${D.parse(i.anchorDate || D.today()).toLocaleDateString(undefined, { weekday: 'long' })}s`;
+  if (f === 'semimonthly') return `The ${ordinal(i.day || 1)} & ${ordinal(i.day2 || 15)}`;
+  return `The ${ordinal(i.day || 1)} of each month`;
+}
+
 function editIncome(id) {
   const rec = id ? store.get('incomes', id) : null;
+  const isDays = (v) => v.frequency === 'monthly' || v.frequency === 'semimonthly';
   openForm({
-    title: rec ? 'Edit income' : 'Add income',
-    values: rec || {},
+    title: rec ? 'Edit paycheck' : 'Add paycheck',
+    values: rec || { frequency: 'biweekly', anchorDate: D.today(), day: 1, day2: 15, weekendEarly: true },
     fields: [
-      { name: 'name', label: 'Name', placeholder: 'e.g. My paycheck' },
-      { name: 'amount', label: 'Take-home per month', type: 'money', hint: 'Paid every 2 weeks? Multiply one check by 26 and divide by 12.' },
+      { name: 'name', label: 'Name', placeholder: "e.g. Sam's paycheck" },
+      { name: 'amount', label: 'Take-home per paycheck', type: 'money' },
+      { name: 'frequency', label: 'How often', type: 'select', options: Object.entries(FREQ).map(([value, label]) => ({ value, label })) },
+      { name: 'anchorDate', label: 'Date of any recent (or next) payday', type: 'date', showIf: (v) => !isDays(v), hint: 'Every other payday is worked out from this one.' },
+      { name: 'day', label: 'Paid on day', type: 'int', min: 1, max: 31, showIf: isDays },
+      { name: 'day2', label: 'And on day', type: 'int', min: 1, max: 31, showIf: (v) => v.frequency === 'semimonthly', hint: 'Use 31 for "last day of the month".' },
+      { name: 'weekendEarly', label: 'If payday falls on a weekend, I get paid the Friday before', type: 'checkbox', showIf: isDays },
     ],
     onSave: (v) => {
       if (!v.name) return 'Give it a name.';
-      if (v.amount === null || v.amount < 0) return 'Enter an amount.';
+      if (v.amount === null || v.amount < 0) return 'Enter the amount of one paycheck.';
+      if (!isDays(v) && !v.anchorDate) return 'Enter the date of one payday.';
+      if (isDays(v)) {
+        const e = dayErr(v.day, 'Pay day') || (v.frequency === 'semimonthly' ? dayErr(v.day2, 'Second pay day') : null);
+        if (e) return e;
+      }
       store.put('incomes', { ...(rec || {}), ...v });
     },
     onDelete: rec && (() => store.remove('incomes', rec.id)),
@@ -713,12 +862,9 @@ document.addEventListener('click', async (e) => {
       case 'cat-activity': ui.filter = { cat: id, acct: '', who: '' }; return go('#/activity');
       case 'edit-tx': return go(`#/edit/${id}`);
       case 'toggle-bill': return toggleBill(id);
-      case 'toggle-stmt': {
-        const pid = B.stmtPaidId(id, el.dataset.close);
-        if (store.get('stmtPaid', pid)) store.remove('stmtPaid', pid);
-        else store.put('stmtPaid', { id: pid, accountId: id, close: el.dataset.close, amount: Number(el.dataset.amount) });
-        return;
-      }
+      case 'toggle-stmt': return toggleStatement(id, el.dataset.close);
+      case 'edit-stmt': return editStatement(id, el.dataset.close);
+      case 'goto-cards': return go('#/cards');
       case 'add-income': return editIncome();
       case 'edit-income': return editIncome(id);
       case 'add-bill': return editBill();
