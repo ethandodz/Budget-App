@@ -684,3 +684,44 @@ test('money from savings covers the month but is not earnings on the graph', () 
   assert.equal(io.items.find((i) => i.id === 'sv').kind, 'savings');
   assert.equal(io.in, 250000 + 250000 + 50000);
 });
+
+/* ---------- calendar: planned spending ---------- */
+
+test('plan occurrences: weekly, every 2 weeks, monthly, skips and end date', () => {
+  const wk = { date: '2027-01-04', repeat: 'weekly' };
+  assert.deepEqual(B.planOccurrences(wk, '2027-01-01', '2027-01-31'), ['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25']);
+  assert.deepEqual(B.planOccurrences({ ...wk, skips: ['2027-01-11'], until: '2027-01-20' }, '2027-01-01', '2027-01-31'), ['2027-01-04', '2027-01-18']);
+  assert.deepEqual(B.planOccurrences({ date: '2027-01-04', repeat: 'biweekly' }, '2027-02-01', '2027-02-28'), ['2027-02-01', '2027-02-15']);
+  assert.deepEqual(B.planOccurrences({ date: '2027-01-31', repeat: 'monthly' }, '2027-01-01', '2027-03-31'), ['2027-01-31', '2027-02-28', '2027-03-31']);
+  assert.deepEqual(B.planOccurrences({ date: '2027-01-09' }, '2027-01-01', '2027-01-31'), ['2027-01-09']);
+  assert.deepEqual(B.planOccurrences({ date: '2027-02-09' }, '2027-01-01', '2027-01-31'), []);
+});
+
+test('planned spending vs what was logged that day', () => {
+  const s = base({
+    categories: [{ id: 'g', name: 'Groceries', budget: 60000 }, { id: 'd', name: 'Dining', budget: 10000 }],
+    plans: [{ id: 'pl', name: 'Grocery run', categoryId: 'g', amount: 15000, date: '2027-01-04', repeat: 'weekly' }],
+    transactions: [
+      { id: 't1', categoryId: 'g', amount: 13200, date: '2027-01-04' },
+      { id: 't2', categoryId: 'g', amount: 9000, date: '2027-01-11' },
+      { id: 't3', categoryId: 'g', amount: 9000, date: '2027-01-11' },
+      { id: 't4', categoryId: 'd', amount: 5000, date: '2027-01-18' },
+    ],
+  });
+  const p = B.plannedSpending(s, '2027-01-01', '2027-01-31', '2027-01-20');
+  assert.deepEqual(p.map((o) => [o.date, o.actual, o.status]), [
+    ['2027-01-04', 13200, 'under'],
+    ['2027-01-11', 18000, 'over'],
+    ['2027-01-18', 0, 'none'], // dining that day doesn't count
+    ['2027-01-25', 0, 'planned'],
+  ]);
+  const m = B.meeting(s, '2027-01', '2027-01-20');
+  assert.equal(m.plansSummary.budget, 30000);
+  assert.equal(m.plansSummary.actual, 31200);
+  assert.equal(m.plansSummary.missing, 1);
+  assert.equal(m.ahead.planned, 15000);
+  assert.equal(m.week.total, 5000); // Jan 14–20
+  const days = B.calendarDays(s, '2027-01-01', '2027-01-31', '2027-01-20');
+  assert.equal(days.get('2027-01-11').spent, 18000);
+  assert.equal(days.get('2027-01-25').plans.length, 1);
+});

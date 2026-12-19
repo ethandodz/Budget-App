@@ -54,7 +54,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v22'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v23'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -363,7 +363,9 @@ function renderAdd(id, presetCat = null) {
   }
   const bill = tx?.billId ? store.get('bills', tx.billId) : null;
   const lastAcct = localStorage.getItem('budget-last-acct');
-  const v = tx || { date: D.today(), accountId: S().accounts.some((a) => a.id === lastAcct) ? lastAcct : S().accounts[0]?.id, who: me(), categoryId: presetCat };
+  const presetDate = ui.presetDate;
+  ui.presetDate = null;
+  const v = tx || { date: presetDate || D.today(), accountId: S().accounts.some((a) => a.id === lastAcct) ? lastAcct : S().accounts[0]?.id, who: me(), categoryId: presetCat };
   const refund = tx && tx.amount < 0;
   const land = landing(v.accountId, v.date);
   // most-used categories first (last 60 days), so the usual one is right there
@@ -469,7 +471,9 @@ function renderAdd(id, presetCat = null) {
       const when = key === currentPeriod() ? '' : ` in ${D.periodLabel(key, sd())}`;
       toast(`Saved ${money(amount)} · ${c.cat.name}: ${c.remaining < 0 ? `${money(-c.remaining)} over` : `${money(c.remaining)} left`}${when}`);
     } else toast('Saved');
-    history.length > 1 && tx ? history.back() : go('#/');
+    const back = ui.addReturn;
+    ui.addReturn = null;
+    history.length > 1 && tx ? history.back() : go(back || '#/');
   };
   form.querySelector('[data-act="delete-tx"]')?.addEventListener('click', () => {
     if (!confirm('Delete this transaction?')) return;
@@ -1362,6 +1366,287 @@ function renderIncome() {
   };
 }
 
+/* ---------- Calendar ---------- */
+
+// Calendar month shown, "YYYY-MM" (calendar months, whatever the budget month)
+const monthOf = (d) => d.slice(0, 7);
+const shiftMonth = (m, n) => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 1 + n, 1); return `${d.getFullYear()}-${D.pad(d.getMonth() + 1)}`; };
+const firstMonth = () => monthOf(B.trendStart(S()));
+const calMonth = () => ui.calMonth || (monthOf(D.today()) < firstMonth() ? firstMonth() : monthOf(D.today()));
+const monthName = (m, opts = { month: 'long', year: 'numeric' }) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString(undefined, opts);
+const longDay = (d) => D.parse(d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+function calSwitch(on) {
+  return `<div class="seg add-switch" role="tablist">
+    <a href="#/calendar" role="tab" class="${on === 'month' ? 'on' : ''}" aria-selected="${on === 'month'}">Calendar</a>
+    <a href="#/calendar/meeting" role="tab" class="${on === 'meeting' ? 'on' : ''}" aria-selected="${on === 'meeting'}">Weekly meeting</a>
+  </div>`;
+}
+
+// One line for a calendar item (paycheck, bill, card bill, card charge)
+function calItemRow(i) {
+  const signedAmt = `${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}`;
+  if (i.kind === 'pay' || i.kind === 'extra' || i.kind === 'savings') {
+    const act = i.kind === 'pay' ? `data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : `data-act="edit-deposit" data-id="${i.id}"`;
+    const sub = i.kind === 'pay' ? (i.done ? 'Payday ✓' : 'Payday') : i.kind === 'savings' ? 'Moved from savings' : 'Extra income';
+    return `<li class="row tap payday" ${act}><span class="cdot pay"></span><div class="grow"><div>${esc(i.label)}</div><div class="sub">${sub}</div></div><div class="amt pos">${signedAmt}</div></li>`;
+  }
+  if (i.kind === 'charge') {
+    return `<li class="row tap ${i.done ? 'paid' : ''}" data-act="adjust-charge" data-id="${i.billId}" data-occ="${i.occ}"><span class="cdot charge"></span><div class="grow"><div>${esc(i.label)}</div><div class="sub">💳 ${i.done ? 'Charged' : 'Charges'} to ${esc(i.card.name)} · paid with that card's bill</div></div><div class="amt muted">${signedAmt}</div></li>`;
+  }
+  const isCard = i.kind === 'card';
+  const check = isCard
+    ? `<button class="check ${i.done ? 'on' : ''}" data-act="toggle-stmt" data-id="${i.acct.id}" data-close="${i.close}" aria-label="${i.done ? 'Mark unpaid' : 'Mark paid'}">${i.done ? '✓' : ''}</button>`
+    : `<button class="check ${i.done ? 'on' : ''}" data-act="toggle-bill" data-id="${i.billId}" data-period="${i.period}"${i.occ ? ` data-occ="${i.occ}"` : ''} aria-label="${i.done ? 'Mark unpaid' : 'Mark paid'}">${i.done ? '✓' : ''}</button>`;
+  const open = isCard ? `data-act="edit-stmt" data-id="${i.acct.id}" data-close="${i.close}"` : `data-act="edit-bill" data-id="${i.billId}"`;
+  const sub = isCard ? (i.done ? 'Card bill · paid' : i.estimate ? 'Card bill · still adding up' : 'Card bill') : i.done ? 'Bill · paid' : i.estimate ? 'Bill · estimate' : 'Bill';
+  return `<li class="row ${i.done ? 'paid' : ''}">${check}<div class="grow tap" ${open}><div>${esc(i.label)}</div><div class="sub">${sub}</div></div><div class="amt">${signedAmt}</div></li>`;
+}
+
+// One line for a planned-spending day
+function planRow(p, showDate = false) {
+  const result =
+    p.status === 'over' ? `<b class="neg">${money(-p.diff)} over</b>`
+    : p.status === 'under' ? `<b class="pos">${money(p.diff)} under</b>`
+    : p.status === 'none' ? '<b class="warn">nothing logged</b>'
+    : p.status === 'today' ? 'today'
+    : 'planned';
+  const sub = p.logged ? `Budget ${money(p.budget)} · spent ${money(p.actual)} · ${result}` : `Budget ${money(p.budget)} · ${result}`;
+  return `<li class="row tap" data-act="plan-day" data-id="${p.plan.id}" data-date="${p.date}">
+    ${showDate ? `<div class="date-chip">${esc(D.short(p.date))}</div>` : `<span class="cdot plan" ></span>`}
+    <div class="grow"><div>${esc(p.plan.name || p.cat?.name || 'Planned')}${p.cat && p.plan.name ? ` <span class="muted">· ${esc(p.cat.name)}</span>` : ''}</div><div class="sub">${sub}</div></div>
+    <div class="amt ${p.status === 'over' ? 'neg' : ''}">${p.logged ? money(p.actual) : money(p.budget)}</div>
+  </li>`;
+}
+
+function renderCalendar() {
+  const m = calMonth();
+  const y = +m.slice(0, 4), mo = +m.slice(5) - 1;
+  const start = `${m}-01`;
+  const end = `${m}-${D.pad(D.daysInMonth(y, mo))}`;
+  const today = D.today();
+  const days = B.calendarDays(S(), start, end, today);
+  const sel = ui.calDay && monthOf(ui.calDay) === m ? ui.calDay : monthOf(today) === m ? today : start;
+  const atFirst = m <= firstMonth();
+  const lead = new Date(y, mo, 1).getDay();
+  const wk = [...Array(7)].map((_, i) => new Date(2023, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<span class="cal-blank"></span>');
+  for (let n = 1; n <= D.daysInMonth(y, mo); n++) {
+    const d = `${m}-${D.pad(n)}`;
+    const e = days.get(d);
+    const dots = [];
+    if (e) {
+      if (e.items.some((i) => i.amount > 0)) dots.push('<i class="cdot pay"></i>');
+      if (e.items.some((i) => i.kind === 'bill' || i.kind === 'card')) dots.push(`<i class="cdot bill ${e.items.filter((i) => i.kind === 'bill' || i.kind === 'card').every((i) => i.done) ? 'done' : ''}"></i>`);
+      if (e.items.some((i) => i.kind === 'charge')) dots.push('<i class="cdot charge"></i>');
+      if (e.plans.length) dots.push(`<i class="cdot plan ${e.plans.some((p) => p.status === 'over') ? 'over' : e.plans.every((p) => p.status === 'under') ? 'under' : ''}"></i>`);
+    }
+    const amt = e?.spent ? `<span class="cal-amt">${dollars(e.spent)}</span>` : e?.plans.length ? `<span class="cal-amt plan">${dollars(sum(e.plans, (p) => p.budget))}</span>` : '';
+    const label = `${longDay(d)}${e ? `: ${[e.items.length ? `${e.items.length} payment${e.items.length > 1 ? 's' : ''}` : '', e.plans.length ? `${e.plans.length} planned` : '', e.spent ? `${money(e.spent)} spent` : ''].filter(Boolean).join(', ')}` : ''}`;
+    cells.push(`<button class="cal-day ${d === today ? 'today' : ''} ${d === sel ? 'sel' : ''} ${d < today ? 'past' : ''}" data-act="cal-day" data-date="${d}" aria-label="${esc(label)}" aria-pressed="${d === sel}">
+      <span class="cal-n">${n}</span><span class="cal-dots">${dots.join('')}</span>${amt}</button>`);
+  }
+
+  // the selected day
+  const e = days.get(sel) || { items: [], plans: [], spent: 0, txs: [] };
+  const txRows = e.txs
+    .slice()
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    .map((t) => {
+      const c = S().categories.find((x) => x.id === t.categoryId);
+      return `<li class="row tap" data-act="edit-tx" data-id="${t.id}"><span class="cdot" style="background:${esc(c?.color || 'var(--muted)')}"></span><div class="grow"><div>${esc(t.note || c?.name || 'Spending')}</div><div class="sub">${[t.note ? c?.name : '', t.accountId ? acctName(t.accountId) : '', t.who].filter(Boolean).map(esc).join(' · ')}</div></div><div class="amt">${money(t.amount)}</div></li>`;
+    })
+    .join('');
+  const empty = !e.items.length && !e.plans.length && !e.txs.length;
+  const dayCard = `<section class="card" id="calday">
+    <h2>${esc(longDay(sel))}${sel === today ? ' <span class="pill">today</span>' : ''}</h2>
+    ${e.items.length ? `<ul class="rows">${e.items.map(calItemRow).join('')}</ul>` : ''}
+    ${e.plans.length ? `<div class="day-head">Planned spending</div><ul class="rows">${e.plans.map((p) => planRow(p)).join('')}</ul>` : ''}
+    ${e.txs.length ? `<div class="day-head">Spent · ${money(e.spent)}</div><ul class="rows">${txRows}</ul>` : ''}
+    ${empty ? '<p class="hint">Nothing on this day yet.</p>' : ''}
+    <div class="btn-row">
+      <button class="btn" data-act="edit-plan" data-date="${sel}">+ Plan spending</button>
+      <button class="btn primary" data-act="add-on" data-date="${sel}">+ Add spending</button>
+    </div>
+  </section>`;
+
+  // all plans
+  const plans = (S().plans || []).slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const planList = `<section class="card">
+    <h2>Planned spending</h2>
+    ${plans.length
+      ? `<ul class="rows">${plans
+          .map((p) => {
+            const c = S().categories.find((x) => x.id === p.categoryId);
+            return `<li class="row tap" data-act="edit-plan" data-id="${p.id}"><span class="cdot" style="background:${esc(c?.color || 'var(--accent)')}"></span><div class="grow"><div>${esc(p.name || c?.name || 'Planned')}</div><div class="sub">${esc(planWhen(p))}${c ? ` · ${esc(c.name)}` : ''}</div></div><div class="amt">${money(p.amount || 0)}</div></li>`;
+          })
+          .join('')}</ul>`
+      : '<p class="hint">Plan regular spending with a budget for each time, like <b>Groceries every Monday, $150</b>. When you log spending in that category on that day, the calendar shows if you came in over or under.</p>'}
+    <button class="btn wide" data-act="edit-plan" data-date="${sel}">+ Plan spending</button>
+  </section>`;
+
+  view.innerHTML = `
+    ${calSwitch('month')}
+    <section class="card cal">
+      <div class="cal-head">
+        <button class="icon-btn" data-act="cal-month" data-n="-1" ${atFirst ? 'disabled' : ''} aria-label="Previous month">‹</button>
+        <h2>${esc(monthName(m))}</h2>
+        <button class="icon-btn" data-act="cal-month" data-n="1" aria-label="Next month">›</button>
+      </div>
+      ${monthOf(today) !== m && monthOf(today) >= firstMonth() ? '<button class="link cal-back" data-act="cal-today">Back to today</button>' : ''}
+      <div class="cal-grid">${wk.map((w) => `<span class="cal-wk">${w}</span>`).join('')}${cells.join('')}</div>
+      <div class="cal-legend"><span><i class="cdot pay"></i>Payday</span><span><i class="cdot bill"></i>Bill due</span><span><i class="cdot charge"></i>Card charge</span><span><i class="cdot plan"></i>Planned</span></div>
+    </section>
+    ${dayCard}
+    ${planList}`;
+}
+
+function planWhen(p) {
+  const wd = p.date ? D.parse(p.date).toLocaleDateString(undefined, { weekday: 'long' }) : '';
+  const r = p.repeat || 'once';
+  const base = r === 'weekly' ? `Every ${wd}` : r === 'biweekly' ? `Every other ${wd}` : r === 'monthly' ? `Monthly on the ${ordinal(+p.date.slice(8))}` : `${D.short(p.date)}`;
+  return `${base}${r !== 'once' && p.until ? ` until ${D.short(p.until)}` : ''}`;
+}
+
+function editPlan(id, date) {
+  const rec = id ? store.get('plans', id) : null;
+  const cats = S().categories;
+  if (!cats.length) return toast('Add a spending category in Setup first');
+  openForm({
+    title: rec ? 'Planned spending' : 'Plan spending',
+    values: rec ? { ...rec, repeat: rec.repeat || 'once' } : { name: '', categoryId: cats[0].id, amount: null, date: date || D.today(), repeat: 'weekly', until: '' },
+    fields: [
+      { name: 'name', label: 'What', placeholder: 'e.g. Grocery run, Date night' },
+      { name: 'categoryId', label: 'Category', type: 'select', options: cats.map((c) => ({ value: c.id, label: c.name })), hint: 'Spending you log in this category on the day counts against this plan.' },
+      { name: 'amount', label: 'Budget each time', type: 'money' },
+      { name: 'date', label: rec ? 'First day' : 'Day', type: 'date' },
+      { name: 'repeat', label: 'Repeat', type: 'select', options: Object.entries(B.PLAN_REPEAT).map(([value, label]) => ({ value, label })) },
+      { name: 'until', label: 'Stop after (optional)', type: 'date', showIf: (v) => v.repeat !== 'once' },
+    ],
+    onSave: (v) => {
+      if (!v.amount || v.amount <= 0) return 'Enter a budget for each time.';
+      if (!v.date) return 'Pick a day.';
+      if (v.until && v.until < v.date) return 'The stop date is before the first day.';
+      store.put('plans', { ...(rec || { who: me() }), name: v.name, categoryId: v.categoryId, amount: v.amount, date: v.date, repeat: v.repeat, until: v.repeat === 'once' ? '' : v.until });
+      if (!rec) toast('Added to the calendar');
+    },
+    onDelete: rec && (() => store.remove('plans', rec.id)),
+  });
+}
+
+// Tap a planned day: log spending for it, skip just this day, or edit the plan
+function planDay(id, date) {
+  const plan = store.get('plans', id);
+  if (!plan) return;
+  const [p] = B.plannedSpending(S(), date, date).filter((x) => x.plan.id === id);
+  const c = S().categories.find((x) => x.id === plan.categoryId);
+  const repeats = (plan.repeat || 'once') !== 'once';
+  dlg.innerHTML = `<form class="dform" method="dialog">
+    <h2>${esc(plan.name || c?.name || 'Planned')} · ${esc(D.short(date))}</h2>
+    <p class="hint">Budget ${money(plan.amount || 0)}${p?.logged ? ` · spent ${money(p.actual)} in ${esc(c?.name || 'this category')} that day · <b class="${p.diff < 0 ? 'neg' : 'pos'}">${money(Math.abs(p.diff))} ${p.diff < 0 ? 'over' : 'under'}</b>` : c ? ` · log spending in ${esc(c.name)} on this day to compare` : ''}</p>
+    <div class="stack">
+      <button type="button" class="btn primary wide" data-pd="log">+ Add spending for this</button>
+      ${repeats ? '<button type="button" class="btn wide" data-pd="skip">Skip this day only</button>' : ''}
+      <button type="button" class="btn wide" data-pd="edit">Change the plan${repeats ? ' (every time)' : ''}</button>
+      <button type="button" class="btn wide" data-pd="cancel">Cancel</button>
+    </div>
+  </form>`;
+  dlg.querySelector('form').onclick = (e) => {
+    const b = e.target.closest('[data-pd]');
+    if (!b) return;
+    dlg.close();
+    if (b.dataset.pd === 'log') return addOn(date, plan.categoryId);
+    if (b.dataset.pd === 'skip') { store.put('plans', { ...plan, skips: [...new Set([...(plan.skips || []), date])] }); toast(`Skipped ${D.short(date)}`); return render(); }
+    if (b.dataset.pd === 'edit') return editPlan(id);
+    flushRender();
+  };
+  dlg.showModal();
+}
+
+// Open the Add screen for a given day (and category)
+function addOn(date, catId) {
+  ui.presetDate = date;
+  ui.calDay = date;
+  ui.addReturn = location.hash || '#/calendar';
+  go(catId ? `#/add/c:${encodeURIComponent(catId)}` : '#/add');
+}
+
+/* ---------- Weekly meeting ---------- */
+
+function renderMeeting() {
+  const key = homePeriod();
+  const today = D.today();
+  const m = B.meeting(S(), key, today);
+  const label = D.periodLabel(key, sd());
+  const mname = label.split(' ')[0];
+  const head = m.started
+    ? `${longDay(today)} · ${m.daysLeft} day${m.daysLeft === 1 ? '' : 's'} left in ${mname}`
+    : `${longDay(today)} · ${mname} starts ${D.short(m.start)}`;
+
+  // talking points
+  const talk = [];
+  if (m.net < 0) talk.push(`<li class="row tap" data-act="cover-savings" data-key="${key}" data-amount="${-m.net}"><span class="tp-ic">⚠️</span><div class="grow"><div>${esc(mname)} comes up <b class="neg">${money(-m.net)}</b> short</div><div class="sub">Paychecks don't cover the bills. Tap to cover it from savings.</div></div></li>`);
+  for (const i of m.pastDue) talk.push(`<li class="row"><span class="tp-ic">⏰</span><div class="grow"><div>${esc(i.label)} isn't ticked off</div><div class="sub">Was due ${esc(D.short(i.date))} · ${money(-i.amount)}</div></div></li>`);
+  for (const c of m.over) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🔴</span><div class="grow"><div>${esc(c.cat.name)} is <b class="neg">${money(-c.remaining)} over</b></div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)}</div></div></li>`);
+  for (const c of m.fast) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🟠</span><div class="grow"><div>${esc(c.cat.name)} is going fast</div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)} · ${money(c.remaining)} left for ${m.daysLeft} days</div></div></li>`);
+  for (const p of m.plansDone.filter((x) => x.status === 'none')) talk.push(`<li class="row tap" data-act="plan-day" data-id="${p.plan.id}" data-date="${p.date}"><span class="tp-ic">❓</span><div class="grow"><div>${esc(p.plan.name || p.cat?.name || 'Planned')} on ${esc(D.short(p.date))}: nothing logged</div><div class="sub">Did it happen? Tap to log it or skip it.</div></div></li>`);
+  for (const c of m.good.slice(0, 3)) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🟢</span><div class="grow"><div>${esc(c.cat.name)} is doing well</div><div class="sub">${money(c.remaining)} left of ${money(c.available)}</div></div></li>`);
+
+  const soFar = m.started
+    ? `<section class="card">
+        <h2>So far in ${esc(mname)}</h2>
+        <div class="plan">
+          <div class="plan-row"><span>Money in</span><b class="pos">+${money(m.soFar.received)}</b></div>
+          <div class="plan-row"><span>Bills &amp; card bills paid</span><b>−${money(m.soFar.paid)}</b></div>
+          <div class="plan-row"><span>Spent from categories</span><b>${money(m.catSpent)} <small class="muted">of ${money(m.budgetTotal)}</small></b></div>
+          <div class="plan-row total"><span>Left to spend</span><b class="${m.leftToSpend < 0 ? 'neg' : ''}">${m.leftToSpend < 0 ? '−' : ''}${money(Math.abs(m.leftToSpend))}</b></div>
+        </div>
+        <div class="day-head">Past 7 days · ${money(m.week.total)} in ${m.week.count} purchase${m.week.count === 1 ? '' : 's'}</div>
+        ${m.week.cats.length ? `<ul class="rows">${m.week.cats.map((x) => `<li class="row"><span class="cdot" style="background:${esc(x.cat?.color || 'var(--muted)')}"></span><div class="grow">${esc(x.cat?.name || 'Other')}</div><div class="amt">${money(x.amount)}</div></li>`).join('')}</ul>` : '<p class="hint">Nothing logged in the past 7 days.</p>'}
+        ${m.plansDone.length
+          ? `<div class="day-head">Planned spending so far</div>
+            ${m.plansSummary.budget ? `<div class="sub flow">Planned ${money(m.plansSummary.budget)} · spent ${money(m.plansSummary.actual)} · <b class="${m.plansSummary.actual > m.plansSummary.budget ? 'neg' : 'pos'}">${money(Math.abs(m.plansSummary.budget - m.plansSummary.actual))} ${m.plansSummary.actual > m.plansSummary.budget ? 'over' : 'under'}</b></div>` : ''}
+            <ul class="rows">${m.plansDone.map((p) => planRow(p, true)).join('')}</ul>`
+          : ''}
+      </section>`
+    : '';
+
+  const ahead = m.ahead;
+  const weeks = new Map();
+  const addTo = (d, html) => {
+    const wkStart = D.addDaysIso(d, -D.parse(d).getDay());
+    if (!weeks.has(wkStart)) weeks.set(wkStart, []);
+    weeks.get(wkStart).push({ d, html });
+  };
+  for (const i of ahead.items) addTo(i.date, calItemRow(i).replace('<li class="row', `<li data-d="${i.date}" class="row`).replace(/<span class="cdot (pay|charge)"><\/span>/, `<div class="date-chip">${esc(D.short(i.date))}</div>`).replace(/(<li[^>]*>)(<button class="check)/, `$1<div class="date-chip">${esc(D.short(i.date))}</div>$2`));
+  for (const p of ahead.plans) addTo(p.date, planRow(p, true));
+  const weekHtml = [...weeks.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([w, list]) => `<div class="day-head">Week of ${esc(D.short(w))}</div><ul class="rows">${list.sort((a, b) => a.d.localeCompare(b.d)).map((x) => x.html).join('')}</ul>`)
+    .join('');
+  const comingCard = `<section class="card">
+    <h2>${m.started ? `Rest of ${esc(mname)}` : `Coming in ${esc(mname)}`}</h2>
+    <div class="plan">
+      <div class="plan-row"><span>Still coming in</span><b class="pos">+${money(ahead.in)}</b></div>
+      <div class="plan-row"><span>Bills &amp; card bills to pay</span><b>−${money(ahead.out)}</b></div>
+      ${ahead.planned ? `<div class="plan-row"><span>Planned spending</span><b>${money(ahead.planned)}</b></div>` : ''}
+    </div>
+    ${weekHtml || '<p class="hint">Nothing else scheduled this month.</p>'}
+    <a class="btn wide" href="#/calendar">Open the calendar to plan spending</a>
+  </section>`;
+
+  view.innerHTML = `
+    ${calSwitch('meeting')}
+    <p class="today-line">📅 ${esc(head)}</p>
+    <section class="card">
+      <h2>Things to talk about</h2>
+      ${talk.length ? `<ul class="rows">${talk.join('')}</ul>` : '<p class="hint">Nothing needs attention. Nice work! 🎉</p>'}
+    </section>
+    ${soFar}
+    ${comingCard}`;
+}
+
 /* ---------- Money over time ---------- */
 
 const signed = (c) => (c > 0 ? `+${money(c)}` : c < 0 ? `−${money(-c)}` : money(0));
@@ -1698,8 +1983,7 @@ function editAccount(id) {
   });
 }
 
-function toggleBill(billId, occ) {
-  const key = period();
+function toggleBill(billId, occ, key = period()) {
   const st = B.billStatus(S(), key).find((b) => b.bill.id === billId && (!occ || b.occ === occ));
   if (!st) return;
   if (st.paid) {
@@ -1785,11 +2069,17 @@ document.addEventListener('click', async (e) => {
       case 'back': return history.length > 1 ? history.back() : go('#/');
       case 'cat-activity': ui.filter = { cat: id, acct: '', who: '' }; return go('#/activity');
       case 'edit-tx': return go(`#/edit/${id}`);
-      case 'toggle-bill': return toggleBill(id, el.dataset.occ);
+      case 'toggle-bill': return toggleBill(id, el.dataset.occ, el.dataset.period || undefined);
       case 'mark-past-paid': return markPastPaid();
       case 'edit-paycheck': return editPaycheck(id, el.dataset.date);
       case 'add-deposit': return editDeposit(null);
       case 'edit-deposit': return editDeposit(id);
+      case 'cal-month': ui.calMonth = shiftMonth(calMonth(), Number(el.dataset.n)); ui.calDay = null; return render();
+      case 'cal-day': ui.calDay = el.dataset.date; render(); return document.getElementById('calday')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      case 'cal-today': ui.calMonth = null; ui.calDay = null; return render();
+      case 'edit-plan': return editPlan(id, el.dataset.date);
+      case 'plan-day': return planDay(id, el.dataset.date);
+      case 'add-on': return addOn(el.dataset.date, el.dataset.cat);
       case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount));
       case 'trend-range': ui.trendRange = el.dataset.range; return render();
       case 'trend-start': return editTrendStart();
@@ -1882,11 +2172,12 @@ function render() {
   const r = route();
   if (ui.updateReady && !dlg.open && r.name !== 'add' && r.name !== 'edit') return location.reload();
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'edit' && a.dataset.route === 'add')));
-  const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', bills: 'Fixed payments', trend: 'Money over time' };
+  const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', calendar: 'Calendar', bills: 'Fixed payments', trend: 'Money over time' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
-  if (r.name === 'add') (r.id === 'income' ? renderIncome() : renderAdd(null, r.id?.startsWith('c:') ? decodeURIComponent(r.id.slice(2)) : null));
+  if (r.name === 'calendar') r.id === 'meeting' ? renderMeeting() : renderCalendar();
+  else if (r.name === 'add') (r.id === 'income' ? renderIncome() : renderAdd(null, r.id?.startsWith('c:') ? decodeURIComponent(r.id.slice(2)) : null));
   else if (r.name === 'edit') renderAdd(r.id);
   else if (r.name === 'activity') renderActivity();
   else if (r.name === 'cards') renderCards();

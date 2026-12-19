@@ -415,3 +415,41 @@ details.more-opts[open] > summary { margin-bottom: 8px; }
 .tile-left { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ===== Calendar ===== */
+.muted { color: var(--muted); }
+b.warn, .warn-text { color: var(--warn); }
+.cdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: var(--muted); }
+.row > .cdot { width: 10px; height: 10px; margin: 0 4px; }
+.cdot.pay { background: var(--pos); }
+.cdot.bill { background: var(--neg); }
+.cdot.bill.done { background: transparent; box-shadow: inset 0 0 0 1.5px var(--neg); }
+.cdot.charge { background: #8b5cf6; }
+.cdot.plan { background: #2563eb; }
+@media (prefers-color-scheme: dark) { .cdot.plan { background: #60a5fa; } .cdot.charge { background: #a78bfa; } }
+.cdot.plan.over { background: var(--warn); }
+.cal-head { display: flex; align-items: center; justify-content: space-between; }
+.cal-head h2 { margin: 0; }
+.cal-back { display: block; margin: 0 auto 6px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; margin-top: 8px; }
+.cal-wk { text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); padding-bottom: 2px; }
+.cal-day {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 54px; padding: 4px 1px;
+  border: 1px solid transparent; border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; min-width: 0;
+}
+.cal-day.past .cal-n { color: var(--muted); }
+.cal-day.today { border-color: var(--accent); }
+.cal-day.today .cal-n { color: var(--accent); font-weight: 700; }
+.cal-day.sel { background: var(--accent-soft); border-color: var(--accent); }
+.cal-n { font-size: 14px; font-variant-numeric: tabular-nums; }
+.cal-dots { display: flex; gap: 2px; min-height: 8px; }
+.cal-dots .cdot { width: 6px; height: 6px; }
+.cal-amt { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; overflow: hidden; max-width: 100%; }
+.cal-amt.plan { color: var(--muted); }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.cal-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.btn-row { display: flex; gap: 8px; margin-top: 12px; }
+.btn-row .btn { flex: 1; }
+.stack { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.tp-ic { width: 24px; text-align: center; flex: none; }
+.tabbar a { font-size: 10px; }

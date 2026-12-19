@@ -514,7 +514,7 @@ export function monthInOut(state, key, todayStr = D.today()) {
   for (const d of depositsBetween(state, start, end)) items.push({ kind: isFromSavings(d) ? 'savings' : 'extra', date: d.date, label: d.note || 'Extra income', amount: d.amount, id: d.id, done: d.date <= todayStr });
   for (const b of billStatus(state, key, todayStr)) {
     if (b.card || !b.due) continue;
-    items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: -b.amount, done: !!b.paid, estimate: b.estimated, billId: b.bill.id });
+    items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: -b.amount, done: !!b.paid, estimate: b.estimated, billId: b.bill.id, occ: b.repeat ? b.occ : null, period: key });
   }
   for (const acct of state.accounts.filter((a) => a.type === 'credit')) {
     for (const st of statementsDueIn(state, acct, key)) {
@@ -672,5 +672,156 @@ export function categoryPace(state, key, todayStr = D.today()) {
     over: by('over').sort((a, b) => a.remaining - b.remaining),
     fast: by('fast').sort((a, b) => b.ahead - a.ahead),
     good: by('good').sort((a, b) => a.ahead - b.ahead),
+  };
+}
+
+/* ---------- Planned spending (calendar) ----------
+ * A plan is spending you intend to do on a day, with a budget: "Groceries
+ * every Monday, $150". It doesn't add to the budget (it's part of that
+ * category's money); it lets you compare what you meant to spend with
+ * what you logged in that category on that day.
+ * plan: { name, categoryId, amount, date, repeat: once|weekly|biweekly|monthly, until?, skips? } */
+export const PLAN_REPEAT = { once: 'Just once', weekly: 'Every week', biweekly: 'Every 2 weeks', monthly: 'Every month' };
+
+export function planOccurrences(plan, start, end) {
+  const out = [];
+  if (!plan.date) return out;
+  const skip = new Set(plan.skips || []);
+  const until = plan.until || '9999-12-31';
+  const last = end < until ? end : until;
+  const push = (d) => { if (d >= start && d <= last && d >= plan.date && !skip.has(d)) out.push(d); };
+  const rep = plan.repeat || 'once';
+  if (rep === 'weekly' || rep === 'biweekly') {
+    const step = rep === 'weekly' ? 7 : 14;
+    let d = plan.date;
+    if (d < start) d = D.addDaysIso(d, Math.floor(D.daysBetween(d, start) / step) * step);
+    for (; d <= last; d = D.addDaysIso(d, step)) push(d);
+  } else if (rep === 'monthly') {
+    const day = Number(plan.date.slice(8));
+    const s = D.parse(start < plan.date ? plan.date : start);
+    for (let i = 0; i < 400; i++) {
+      const first = new Date(s.getFullYear(), s.getMonth() + i, 1);
+      if (D.iso(first) > last) break;
+      push(D.iso(D.dateOn(first.getFullYear(), first.getMonth(), day)));
+    }
+  } else push(plan.date);
+  return out;
+}
+
+// Each planned day in [start, end] with what was actually logged in that
+// category that day. Plans sharing a category and day split the spending
+// in proportion to their budgets.
+export function plannedSpending(state, start, end, todayStr = D.today()) {
+  const spent = new Map();
+  for (const t of state.transactions) {
+    if (t.billId || !t.categoryId || t.date < start || t.date > end) continue;
+    const k = `${t.categoryId}|${t.date}`;
+    const e = spent.get(k) || { amount: 0, n: 0 };
+    e.amount += t.amount;
+    e.n += 1;
+    spent.set(k, e);
+  }
+  const occ = [];
+  for (const plan of state.plans || []) for (const date of planOccurrences(plan, start, end)) occ.push({ plan, date, budget: plan.amount || 0 });
+  const groups = new Map();
+  for (const o of occ) {
+    const k = `${o.plan.categoryId}|${o.date}`;
+    groups.set(k, (groups.get(k) || 0) + o.budget);
+  }
+  const catName = new Map(state.categories.map((c) => [c.id, c]));
+  return occ
+    .map((o) => {
+      const k = `${o.plan.categoryId}|${o.date}`;
+      const s = spent.get(k);
+      const groupBudget = groups.get(k);
+      const actual = !s ? 0 : groupBudget ? Math.round((s.amount * o.budget) / groupBudget) : s.amount;
+      const logged = !!s;
+      const status = logged ? (actual > o.budget ? 'over' : 'under') : o.date < todayStr ? 'none' : o.date === todayStr ? 'today' : 'planned';
+      return { ...o, cat: catName.get(o.plan.categoryId) || null, actual, logged, count: s ? s.n : 0, diff: o.budget - actual, status };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.plan.name || '').localeCompare(b.plan.name || ''));
+}
+
+// Everything on each day from start to end: paychecks, extra income, bills,
+// card bills, automatic card charges, planned spending and what was spent.
+export function calendarDays(state, start, end, todayStr = D.today()) {
+  const sd = startDay(state);
+  const days = new Map();
+  const day = (d) => {
+    if (!days.has(d)) days.set(d, { date: d, items: [], plans: [], spent: 0, txs: [] });
+    return days.get(d);
+  };
+  const inRange = (d) => d && d >= start && d <= end;
+  for (let k = D.periodKeyFor(start, sd); k <= D.periodKeyFor(end, sd); k = D.shiftPeriod(k, 1)) {
+    for (const i of monthInOut(state, k, todayStr).items) if (inRange(i.date)) day(i.date).items.push(i);
+  }
+  for (const c of cardCharges(state, start, end)) {
+    day(c.date).items.push({ kind: 'charge', date: c.date, label: c.bill.name, amount: -c.amount, card: c.card, billId: c.bill.id, occ: c.occ, estimate: c.estimated, done: c.date <= todayStr });
+  }
+  for (const p of plannedSpending(state, start, end, todayStr)) day(p.date).plans.push(p);
+  for (const t of state.transactions) {
+    if (t.billId || !t.categoryId || !inRange(t.date)) continue;
+    const d = day(t.date);
+    d.spent += t.amount;
+    d.txs.push(t);
+  }
+  return days;
+}
+
+/* ---------- Weekly money meeting ----------
+ * What has happened so far in the budget month and what's still to come. */
+export function meeting(state, key, todayStr = D.today()) {
+  const { start, end } = D.periodRange(key, startDay(state));
+  const started = todayStr >= start;
+  const cutoff = todayStr > end ? end : todayStr;
+  const io = monthInOut(state, key, todayStr);
+  const past = io.items.filter((i) => started && i.date <= cutoff);
+  const ahead = io.items.filter((i) => !started || i.date > cutoff);
+  const plans = plannedSpending(state, start, end, todayStr);
+  const plansDone = plans.filter((p) => p.date < todayStr || (p.date === todayStr && p.logged));
+  const plansAhead = plans.filter((p) => !plansDone.includes(p));
+  const logged = plansDone.filter((p) => p.logged);
+  const weekFrom = D.addDaysIso(cutoff, -6);
+  const week = state.transactions.filter((t) => !t.billId && t.categoryId && t.date >= (weekFrom > start ? weekFrom : start) && t.date <= cutoff && started);
+  const byCat = new Map();
+  for (const t of week) byCat.set(t.categoryId, (byCat.get(t.categoryId) || 0) + t.amount);
+  const catName = new Map(state.categories.map((c) => [c.id, c]));
+  const ov = overview(state, key, todayStr);
+  const pace = categoryPace(state, key, todayStr);
+  const pastDue = past.filter((i) => (i.kind === 'bill' || i.kind === 'card') && !i.done && i.date < todayStr);
+  return {
+    key,
+    start,
+    end,
+    started,
+    daysLeft: Math.max(0, D.daysBetween(cutoff, end) + (started ? 0 : 1)),
+    soFar: {
+      received: sum(past.filter((i) => i.amount > 0), (i) => i.amount),
+      paid: -sum(past.filter((i) => i.amount < 0 && i.done), (i) => i.amount),
+      items: past,
+    },
+    week: {
+      from: weekFrom > start ? weekFrom : start,
+      total: sum(week, (t) => t.amount),
+      count: week.length,
+      cats: [...byCat].map(([id, amount]) => ({ cat: catName.get(id) || null, amount })).sort((a, b) => b.amount - a.amount),
+    },
+    plansDone,
+    plansSummary: { budget: sum(logged, (p) => p.budget), actual: sum(logged, (p) => p.actual), missing: plansDone.filter((p) => !p.logged).length },
+    ahead: {
+      items: ahead,
+      in: sum(ahead.filter((i) => i.amount > 0), (i) => i.amount),
+      out: -sum(ahead.filter((i) => i.amount < 0), (i) => i.amount),
+      plans: plansAhead,
+      planned: sum(plansAhead, (p) => p.budget),
+    },
+    leftToSpend: ov.leftToSpend,
+    budgetTotal: ov.budgetTotal,
+    catSpent: ov.catSpent,
+    net: io.net,
+    over: pace.over,
+    fast: pace.fast,
+    good: pace.good,
+    pastDue,
   };
 }

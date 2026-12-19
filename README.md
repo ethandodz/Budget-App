@@ -120,3 +120,26 @@ Files:
 | `js/app.js` | screens and interactions |
 
 Amounts are stored as whole cents. When you change app files, bump `VERSION` in `sw.js` so installed phones pick up the update.
+
+## Calendar and weekly meeting
+
+The **Calendar** tab shows the month with paydays (green), bills and card bills
+due (red, hollow once paid), automatic card charges (purple) and planned spending
+(blue, orange if it went over). Days show what was spent, or the planned budget.
+Tap a day to see everything on it, tick bills off, add spending for that day or
+plan spending.
+
+**Planned spending** is spending you intend to do with a budget each time, like
+"Grocery run · Groceries · every Monday · $150". It doesn't add to your budget:
+it's part of that category's money. Spending logged in that category on that day
+is compared with the plan, so you can see if you came in over or under. Tap a
+planned day to log spending for it, skip just that day, or change the plan.
+
+**Weekly meeting** (the switch at the top of the Calendar tab) shows:
+- things to talk about: a month that comes up short, bills not ticked off,
+  categories over budget or going fast, planned days with nothing logged, and
+  categories doing well;
+- so far this month: money in, bills paid, category spending, left to spend,
+  the past 7 days by category and how planned spending went;
+- the rest of the month, week by week: paydays, bills, card bills and planned
+  spending.
