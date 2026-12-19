@@ -82,8 +82,15 @@ function query(table) {
   return b;
 }
 
+// Like supabase-js: query results can be awaited but have no .catch().
+const thenable = (value) => ({ then: (res, rej) => Promise.resolve(value).then(res, rej) });
+
 function rpc(fn, args) {
-  if (offline) return Promise.resolve(fail);
+  return thenable(rpcResult(fn, args));
+}
+
+function rpcResult(fn, args) {
+  if (offline) return fail;
   const me = currentUser;
   const hash = norm(args.code);
   let fid = [...db.families.values()].find((f) => f.code_hash === hash)?.id;
@@ -106,7 +113,7 @@ function rpc(fn, args) {
   } else if (fn === 'leave_family') {
     db.family_members.delete(`${args.fid}|${me}`);
   }
-  return Promise.resolve({ data, error: null });
+  return { data, error: null };
 }
 
 const fakeClient = {

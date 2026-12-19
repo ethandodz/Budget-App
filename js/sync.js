@@ -217,7 +217,14 @@ export async function joinFamily(code, name) {
 
 export async function leaveFamily() {
   const fid = status.familyId;
-  if (fid && sb) await sb.rpc('leave_family', { fid }).catch(() => {});
+  if (fid && sb) {
+    // Supabase queries are "thenables" without .catch(), so use try/await
+    try {
+      await sb.rpc('leave_family', { fid });
+    } catch (e) {
+      console.warn('leave_family failed', e);
+    }
+  }
   forgetFamily();
 }
 
