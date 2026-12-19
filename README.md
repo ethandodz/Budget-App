@@ -15,6 +15,12 @@ A simple shared budget for two people. Log every purchase from your phone, and i
 
 The **Cards** tab shows each card's last statement (due date, Mark paid) and the open cycle so far.
 
+**Fixed payments charged automatically to a card.** For subscriptions, insurance, phone and so on, add the payment, choose **Charged automatically to [card]**, and set the day it posts. You can also add these from the card on the **Cards** tab.
+- Each month's charge posts by itself (no ticking off) and goes on the statement covering its charge date. A Netflix charge on the 12th of a card that closes on the 10th lands on the *next* statement.
+- Upcoming card bills already include charges that haven't happened yet, so you see the full amount ahead of time.
+- In pay-when-due mode, the charge counts toward the month you pay that card bill, the same as a purchase. It's listed under Fixed payments with a 💳, and it isn't counted again inside the card bill's total.
+- Amount different one month (price went up, or it was skipped)? Tap it and enter that month's amount; **Use usual amount** undoes it.
+
 **Bills you know are coming.** Fixed bills are taken out of your income before anything else, so "Left to spend" is money you can actually spend. Tick each bill off when it's paid (you can enter the real amount if it varies). **Coming up** shows the next 31 days of money coming in (paydays) and going out (bills, card payments).
 
 **Paycheck-to-paycheck months (optional).** In Setup, set "Budget month starts on day" to your payday (for example the 15th) and every month runs from payday to payday.
@@ -25,7 +31,7 @@ The **Cards** tab shows each card's last statement (due date, Mark paid) and the
 - **+**: add spending in a few taps: amount, category (showing what's left in each), card, who, date, note. Tick "refund" for returns.
 - **Activity**: every transaction for the month, filterable by category, card or person. Tap one to edit or delete it.
 - **Cards**: statement balances and due dates for each credit card
-- **Setup**: income, bills, categories, cards, household names, sync, and backup or CSV export
+- **Setup**: paychecks, fixed payments, categories, cards, household names, sync, and backup or CSV export
 
 ## Getting it on your phones
 

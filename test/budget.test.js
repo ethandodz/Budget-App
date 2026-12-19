@@ -251,3 +251,74 @@ test('next payday and upcoming money in and out', () => {
     ['card', '2027-01-05'],
   ]);
 });
+
+/* ---------- fixed payments charged automatically to a card ---------- */
+
+const chargeState = (over = {}) =>
+  dueState({
+    bills: [
+      { id: 'net', name: 'Netflix', amount: 1549, dueDay: 12, cardId: 'visa', startPeriod: '2026-10' },
+      { id: 'mort', name: 'Mortgage', amount: 200000, dueDay: 1, startPeriod: '2026-10' },
+    ],
+    ...over,
+  });
+
+test('a card charge lands on the statement covering its charge date', () => {
+  const s = chargeState();
+  // Visa closes the 10th: Dec 12 charge is on the Dec 11 – Jan 10 statement, due Feb 5
+  const st = B.statementInfo(s, s.accounts[0], '2027-01-10');
+  assert.equal(st.scheduled, 1549);
+  assert.equal(st.tracked, 1549);
+  assert.deepEqual(st.charges.map((c) => c.date), ['2026-12-12']);
+  // the Nov 12 charge is on the statement that closed Dec 10
+  assert.equal(B.statementInfo(s, s.accounts[0], '2026-12-10').scheduled, 1549);
+});
+
+test('pay-when-due: a card charge counts in the month that card bill is due', () => {
+  const s = chargeState();
+  const feb = B.billStatus(s, '2027-02', '2026-12-19');
+  const net = feb.find((b) => b.bill.id === 'net');
+  assert.equal(net.due, '2026-12-12'); // charged Dec 12…
+  assert.equal(net.card.id, 'visa'); //  …to the Visa, paid Feb 5
+  assert.equal(net.charged, true);
+  // December holds the Oct 12 charge (statement closed Nov 10, due Dec 5)
+  assert.deepEqual(B.billStatus(s, '2026-12', '2026-12-19').filter((b) => b.bill.id === 'net').map((b) => b.due), ['2026-10-12']);
+  // bank bills are unaffected
+  assert.equal(feb.find((b) => b.bill.id === 'mort').due, '2027-02-01');
+  // card charges are not listed separately in "coming up" — they're inside the card payment
+  const up = B.upcoming(s, '2026-12-19', 60);
+  assert.equal(up.some((i) => i.label === 'Netflix'), false);
+  const visaFeb = up.find((i) => i.kind === 'card' && i.date === '2027-02-05');
+  assert.equal(visaFeb.amount, 1549);
+});
+
+test('"month I buy" mode: a card charge counts in the month it is charged', () => {
+  const s = normalize({ ...chargeState(), settings: { members: ['A'], monthStartDay: 1, cardTiming: 'purchase' } });
+  const dec = B.billStatus(s, '2026-12', '2026-12-05').find((b) => b.bill.id === 'net');
+  assert.equal(dec.due, '2026-12-12');
+  assert.equal(dec.charged, false);
+  const ov = B.overview(s, '2026-12', '2026-12-05');
+  assert.equal(ov.billsTotal, 201549);
+  assert.equal(ov.billsUnpaid, 201549);
+  assert.equal(B.overview(s, '2026-12', '2026-12-20').billsUnpaid, 200000); // mortgage not ticked; Netflix charged
+});
+
+test('changing one month\'s card charge amount replaces it, without double counting', () => {
+  const s = chargeState({
+    transactions: [{ id: 'o', billId: 'net', billOcc: '2026-12', amount: 1799, date: '2026-12-12', accountId: 'visa', categoryId: null }],
+  });
+  const st = B.statementInfo(s, s.accounts[0], '2027-01-10');
+  assert.equal(st.tracked, 1799);
+  assert.equal(st.scheduled, 0);
+  const net = B.billStatus(s, '2027-02', '2026-12-19').find((b) => b.bill.id === 'net');
+  assert.equal(net.amount, 1799);
+  assert.equal(net.adjusted, true);
+  // the override counts in the card-bill month, not as spending in a category
+  assert.equal(B.txPeriod(s, s.transactions[0]), '2027-02');
+  assert.equal(B.overview(s, '2027-02', '2026-12-19').catSpent, 0);
+});
+
+test('card charges respect the start month and short months', () => {
+  const s = chargeState({ bills: [{ id: 'ins', name: 'Insurance', amount: 9000, dueDay: 31, cardId: 'visa', startPeriod: '2027-01' }] });
+  assert.deepEqual(B.cardCharges(s, '2026-12-01', '2027-03-31').map((c) => c.date), ['2027-01-31', '2027-02-28', '2027-03-31']);
+});

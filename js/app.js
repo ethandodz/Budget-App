@@ -119,14 +119,23 @@ function renderHome() {
     : '';
 
   // Fixed payments: bills + (in pay-when-due mode) the card bills due this month
-  const billRows = ov.bills.map(
-    (b) => `<li class="row ${b.paid ? 'paid' : ''}">
+  const billRows = ov.bills.map((b) => {
+    if (b.card) {
+      const st = B.statementDue(b.card, b.due);
+      return `<li class="row tap ${b.charged ? 'paid' : ''}" data-act="adjust-charge" data-id="${b.bill.id}" data-occ="${b.occ}">
+        <span class="check auto ${b.charged ? 'on' : ''}" title="Charged automatically">${b.charged ? '✓' : '💳'}</span>
+        <div class="grow"><div>${esc(b.bill.name)}</div>
+          <div class="sub">${b.charged ? 'Charged' : 'Charges'} ${esc(D.short(b.due))} to ${esc(b.card.name)}${byDue ? ` · on the bill due ${esc(D.short(st.due))}` : ''}${b.adjusted ? ' · amount changed' : ''}</div></div>
+        <div class="amt">${money(b.amount)}</div>
+      </li>`;
+    }
+    return `<li class="row ${b.paid ? 'paid' : ''}">
       <button class="check ${b.paid ? 'on' : ''}" data-act="toggle-bill" data-id="${b.bill.id}" aria-label="${b.paid ? 'Mark unpaid' : 'Mark paid'}">${b.paid ? '✓' : ''}</button>
       <div class="grow"><div>${esc(b.bill.name)}</div>
         <div class="sub">${b.paid ? `Paid ${esc(D.short(b.paid.date))}${b.paid.accountId ? ` · ${esc(acctName(b.paid.accountId))}` : ''}` : `Due ${esc(D.short(b.due))}`}</div></div>
-      <div class="amt">${money(b.paid ? b.paid.amount : b.bill.amount)}</div>
-    </li>`,
-  );
+      <div class="amt">${money(b.amount)}</div>
+    </li>`;
+  });
   const cardRows = byDue
     ? ov.cards.map((c) => {
         const open = c.close >= D.today();
@@ -145,8 +154,8 @@ function renderHome() {
   const cardTotal = sum(cardRows.length ? ov.cards : [], (c) => c.amount);
   const fixed = fixedRows.length
     ? `<section class="card">
-        <h2>Fixed payments <small>${money(ov.billsTotal + cardTotal)} this month</small></h2>
-        ${cardRows.length ? '<p class="hint">Card bills are the purchases you logged on that card last cycle — they already count in the spending categories above. Tap one to enter the real statement balance.</p>' : ''}
+        <h2>Fixed payments <small>${money(byDue ? sum(ov.bills.filter((b) => !b.card), (b) => b.amount) + cardTotal : ov.billsTotal)} to pay this month</small></h2>
+        ${cardRows.length ? '<p class="hint">A card bill is everything on that card last cycle: your logged purchases plus automatic charges (💳). Those are already counted above, so the card bill isn\'t counted twice. Tap a card bill to enter its real statement balance, or a 💳 charge to change this month\'s amount.</p>' : ''}
         <ul class="rows">${fixedRows.map((r) => r.html).join('')}</ul>
       </section>`
     : '';
@@ -192,6 +201,10 @@ function landing(accountId, date) {
 function renderAdd(id) {
   const tx = id ? store.get('transactions', id) : null;
   if (id && !tx) return go('#/activity');
+  if (tx?.billOcc) {
+    go('#/activity');
+    return setTimeout(() => adjustCharge(tx.billId, tx.billOcc));
+  }
   const bill = tx?.billId ? store.get('bills', tx.billId) : null;
   const lastAcct = localStorage.getItem('budget-last-acct');
   const v = tx || { date: D.today(), accountId: S().accounts.some((a) => a.id === lastAcct) ? lastAcct : S().accounts[0]?.id, who: me() };
@@ -298,8 +311,12 @@ function renderActivity() {
   const f = ui.filter;
   const periodOf = B.makePeriodOf(S());
   const byDue = B.cardMode(S()) === 'due';
-  const list = S()
-    .transactions.filter((t) => periodOf(t) === key)
+  // automatic card charges that haven't been changed by hand aren't stored
+  // as transactions; show them here too
+  const auto = B.billStatus(S(), key)
+    .filter((b) => b.card && !b.paid)
+    .map((b) => ({ id: `auto-${b.bill.id}-${b.occ}`, auto: true, billId: b.bill.id, billOcc: b.occ, date: b.due, amount: b.amount, accountId: b.card.id, who: '' }));
+  const list = [...S().transactions.filter((t) => periodOf(t) === key), ...auto]
     .filter((t) => (!f.cat || (f.cat === 'bills' ? t.billId : t.categoryId === f.cat)) && (!f.acct || (t.accountId || 'none') === f.acct) && (!f.who || t.who === f.who))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 
@@ -328,8 +345,10 @@ function renderActivity() {
                   .map((t) => {
                     const cat = t.billId ? null : store.get('categories', t.categoryId);
                     const title = t.billId ? store.get('bills', t.billId)?.name || 'Bill' : t.note || cat?.name || 'Spending';
-                    const subParts = [t.billId ? 'Fixed bill' : t.note ? cat?.name || '' : '', acctName(t.accountId), members().length > 1 ? t.who : ''].filter(Boolean);
-                    return `<li class="row tap" data-act="edit-tx" data-id="${t.id}">
+                    const kind = t.billOcc ? (t.date > D.today() ? 'Automatic charge (scheduled)' : 'Automatic charge') : t.billId ? 'Fixed bill' : t.note ? cat?.name || '' : '';
+                    const subParts = [kind, acctName(t.accountId), members().length > 1 ? t.who : ''].filter(Boolean);
+                    const act = t.billOcc ? `data-act="adjust-charge" data-id="${t.billId}" data-occ="${t.billOcc}"` : `data-act="edit-tx" data-id="${t.id}"`;
+                    return `<li class="row tap" ${act}>
                       <span class="dot" style="background:${esc(cat?.color || '#94a3b8')}"></span>
                       <div class="grow"><div>${esc(title)}</div><div class="sub">${esc(subParts.join(' · '))}</div></div>
                       <div class="amt ${t.amount < 0 ? 'pos' : ''}">${t.amount < 0 ? money(-t.amount, { sign: true }) : money(t.amount)}</div>
@@ -351,10 +370,22 @@ function stmtBlock(st, label, t, isLast) {
       <div class="sub">${label} · purchases ${esc(D.short(st.start))} – ${esc(D.short(st.close))}${isLast ? '' : ` (closes in ${D.daysBetween(t, st.close)} days)`}</div>
       <div class="big">${money(st.amount)}${isLast ? '' : ' <small>so far</small>'}</div>
       ${st.balance !== null ? `<div class="sub">Statement balance you entered · ${money(st.tracked)} logged here</div>` : ''}
+      ${st.scheduled ? `<div class="sub">Includes ${money(st.scheduled)} of automatic charges (${st.charges.filter((c) => !c.override).map((c) => esc(c.bill.name)).join(', ')})</div>` : ''}
       <div class="sub ${late ? 'neg' : ''}">${st.paid ? 'Paid ✓' : `Due ${esc(D.short(st.due))}${late ? ' — past due?' : ` · in ${D.daysBetween(t, st.due)} days`}`}</div>
       <button class="link" data-act="edit-stmt" data-id="${st.acct.id}" data-close="${st.close}">${st.balance !== null ? 'Change statement balance' : 'Enter statement balance'}</button>
     </div>
     <button class="btn ${st.paid || !isLast ? '' : 'primary'}" data-act="toggle-stmt" data-id="${st.acct.id}" data-close="${st.close}">${st.paid ? 'Undo' : 'Mark paid'}</button>
+  </div>`;
+}
+
+function recurringBlock(card) {
+  const list = S().bills.filter((b) => b.cardId === card.id).sort((a, b) => a.dueDay - b.dueDay);
+  return `<div class="recurring">
+    <div class="sub"><b>Automatic charges each month</b></div>
+    <ul class="rows">${list
+      .map((b) => `<li class="row tap" data-act="edit-bill" data-id="${b.id}"><div class="grow"><div>${esc(b.name)}</div><div class="sub">On the ${ordinal(b.dueDay)}</div></div><div class="amt">${money(b.amount)}</div></li>`)
+      .join('')}</ul>
+    <button class="link" data-act="add-card-charge" data-id="${card.id}">+ Add an automatic charge</button>
   </div>`;
 }
 
@@ -373,6 +404,7 @@ function renderCards() {
         <h2>${esc(a.name)} <button class="link" data-act="edit-account" data-id="${a.id}">edit</button></h2>
         ${stmtBlock(info.last, 'Last statement', t, true)}
         ${stmtBlock(info.current, 'Current cycle', t, false)}
+        ${recurringBlock(a)}
       </section>`;
     })
     .join('');
@@ -451,7 +483,11 @@ function renderSettings() {
   const bills = s.bills
     .slice()
     .sort((a, b) => a.dueDay - b.dueDay)
-    .map((b) => `<li class="row tap" data-act="edit-bill" data-id="${b.id}"><div class="grow"><div>${esc(b.name)}</div><div class="sub">Due on the ${ordinal(b.dueDay)}${b.accountId ? ` · ${esc(acctName(b.accountId))}` : ''}</div></div><div class="amt">${money(b.amount)}</div></li>`)
+    .map((b) => {
+      const card = B.billCard(s, b);
+      const sub = card ? `💳 Charged to ${esc(card.name)} on the ${ordinal(b.dueDay)}` : `Due on the ${ordinal(b.dueDay)}${b.accountId ? ` · ${esc(acctName(b.accountId))}` : ''}`;
+      return `<li class="row tap" data-act="edit-bill" data-id="${b.id}"><div class="grow"><div>${esc(b.name)}</div><div class="sub">${sub}</div></div><div class="amt">${money(b.amount)}</div></li>`;
+    })
     .join('');
   const cats = B.categorySummaries(s, currentPeriod())
     .map(
@@ -531,7 +567,7 @@ function renderSettings() {
       <p class="hint">Aim for $0 here: give every dollar a job — even if that job is a "Savings" category. Paid every two weeks? Two months a year have a third paycheck, which shows up here as extra.</p>
     </section>
     ${listSection('Paychecks', 'Each paycheck (take-home, after taxes) and how often it comes. The budget counts each check in the month it lands.', income, 'add-income', 'Add paycheck')}
-    ${listSection('Fixed bills', 'Same-every-month payments: mortgage, car, insurance, phone, subscriptions. They are set aside before anything else. Tick them off on the Home screen when paid.', bills, 'add-bill', 'Add bill')}
+    ${listSection('Fixed payments', 'Same-every-month payments: mortgage, car, insurance, phone, subscriptions. They are set aside before anything else. Ones you pay from the bank get ticked off on the Home screen; ones <b>charged automatically to a card</b> go on that card\'s statement by themselves.', bills, 'add-bill', 'Add fixed payment')}
     ${listSection('Spending categories', 'Money you spend a little at a time. Turn on <b>rollover</b> for things that are lumpy (gifts, clothes, car repairs) so quiet months save up for big ones.', cats, 'add-category', 'Add category')}
     ${listSection('Cards & accounts', 'For credit cards, enter the day the statement closes and the day the payment is due — the Cards tab uses them to show each bill.', accts, 'add-account', 'Add card or account')}
     <section class="card"><h2>Sync between phones</h2>${sync}</section>
@@ -644,7 +680,7 @@ function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'S
   };
   form.querySelector('[data-dlg="cancel"]').onclick = close;
   form.querySelector('[data-dlg="del"]')?.addEventListener('click', () => {
-    if (!confirm(`Delete "${values.name || 'this'}"?`)) return;
+    if (values.name && !confirm(`Delete "${values.name}"?`)) return;
     onDelete();
     close();
     render();
@@ -704,30 +740,89 @@ function editIncome(id) {
   });
 }
 
-function editBill(id) {
+function editBill(id, preset = {}) {
   const rec = id ? store.get('bills', id) : null;
+  const cards = S().accounts.filter((a) => a.type === 'credit');
+  const bank = S().accounts.filter((a) => a.type !== 'credit');
+  const onCard = (v) => v.payWith && v.payWith !== 'bank';
+  const values = rec ? { ...rec, payWith: rec.cardId || 'bank' } : { dueDay: 1, payWith: 'bank', ...preset };
   openForm({
-    title: rec ? 'Edit bill' : 'Add fixed bill',
-    values: rec || { dueDay: 1 },
+    title: rec ? 'Edit fixed payment' : 'Add fixed payment',
+    values,
     fields: [
-      { name: 'name', label: 'Name', placeholder: 'e.g. Mortgage' },
-      { name: 'amount', label: 'Amount each month', type: 'money', hint: 'Varies a little (like electric)? Use a typical amount — you can enter the real one when you mark it paid.' },
-      { name: 'dueDay', label: 'Due on day of month', type: 'int', min: 1, max: 31 },
-      { name: 'accountId', label: 'Usually paid from', type: 'select', options: [{ value: '', label: '—' }, ...S().accounts.map((a) => ({ value: a.id, label: a.name }))] },
+      { name: 'name', label: 'Name', placeholder: 'e.g. Mortgage, Netflix, Car insurance' },
+      { name: 'amount', label: 'Amount each month', type: 'money', hint: 'Varies a little (like electric)? Use a typical amount — you can change it for a given month.' },
+      {
+        name: 'payWith',
+        label: 'How is it paid?',
+        type: 'select',
+        options: [{ value: 'bank', label: 'I pay it (bank / checking)' }, ...cards.map((c) => ({ value: c.id, label: `Charged automatically to ${c.name}` }))],
+        hint: cards.length ? 'Card charges go on the statement for the day they\'re charged — nothing to tick off.' : 'Add a credit card under Cards & accounts to set up automatic card charges.',
+      },
+      { name: 'dueDay', label: 'Due on day of month', type: 'int', min: 1, max: 31, showIf: (v) => !onCard(v) },
+      { name: 'chargeDay', label: 'Charged to the card on day of month', type: 'int', min: 1, max: 31, showIf: onCard, hint: 'Check a past statement for the date it posts.' },
+      { name: 'accountId', label: 'Usually paid from', type: 'select', showIf: (v) => !onCard(v), options: [{ value: '', label: '—' }, ...bank.map((a) => ({ value: a.id, label: a.name }))] },
     ],
     onSave: (v) => {
       if (!v.name) return 'Give it a name.';
       if (v.amount === null || v.amount < 0) return 'Enter an amount.';
-      const e = dayErr(v.dueDay, 'Due day');
+      const card = onCard(v);
+      const day = card ? v.chargeDay : v.dueDay;
+      const e = dayErr(day, card ? 'Charge day' : 'Due day');
       if (e) return e;
-      store.put('bills', { ...(rec || { startPeriod: currentPeriod() }), ...v, accountId: v.accountId || null });
+      store.put('bills', {
+        ...(rec || { startPeriod: currentPeriod() }),
+        name: v.name,
+        amount: v.amount,
+        dueDay: day,
+        cardId: card ? v.payWith : null,
+        accountId: card ? null : v.accountId || null,
+      });
     },
-    onDelete:
-      rec &&
-      (() => {
-        store.remove('bills', rec.id);
-      }),
+    onDelete: rec && (() => store.remove('bills', rec.id)),
   });
+  // keep the two day fields in step so switching doesn't lose the day
+  const f = dlg.querySelector('form');
+  f.elements.chargeDay.value = f.elements.dueDay.value;
+  f.elements.dueDay.addEventListener('input', () => (f.elements.chargeDay.value = f.elements.dueDay.value));
+  f.elements.chargeDay.addEventListener('input', () => (f.elements.dueDay.value = f.elements.chargeDay.value));
+}
+
+// Change (or reset) one month's amount of an automatic card charge.
+function adjustCharge(billId, occ) {
+  const bill = store.get('bills', billId);
+  const card = B.billCard(S(), bill);
+  if (!card) return editBill(billId);
+  const [y, m] = occ.split('-').map(Number);
+  const date = D.iso(D.dateOn(y, m - 1, bill.dueDay || 1));
+  const existing = S().transactions.find((t) => t.billId === billId && t.billOcc === occ);
+  const st = B.statementDue(card, date);
+  openForm({
+    title: `${bill.name} · ${D.short(date)}`,
+    saveLabel: 'Save for this month',
+    values: { amount: existing ? existing.amount : bill.amount },
+    fields: [
+      {
+        name: 'amount',
+        label: `Amount charged to ${card.name} on ${D.short(date)}`,
+        type: 'money',
+        hint: `Goes on the ${esc(card.name)} statement closing ${esc(D.short(st.close))}, due ${esc(D.short(st.due))}. Usually ${esc(money(bill.amount))}. Enter 0 if it was skipped this month.`,
+      },
+    ],
+    onSave: (v) => {
+      if (v.amount === null || v.amount < 0) return 'Enter the amount.';
+      if (v.amount === bill.amount) {
+        if (existing) store.remove('transactions', existing.id);
+        return;
+      }
+      store.put('transactions', { ...(existing || { createdAt: Date.now(), who: me(), note: '' }), billId, billOcc: occ, amount: v.amount, date, accountId: card.id, categoryId: null });
+    },
+    onDelete: existing && (() => store.remove('transactions', existing.id)),
+  });
+  const del = dlg.querySelector('[data-dlg="del"]');
+  if (del) del.textContent = 'Use usual amount';
+  dlg.querySelector('.actions').insertAdjacentHTML('afterbegin', `<button type="button" class="btn" data-dlg="editbill">Edit payment</button>`);
+  dlg.querySelector('[data-dlg="editbill"]').onclick = () => { dlg.close(); editBill(billId); };
 }
 
 function editCategory(id) {
@@ -868,6 +963,8 @@ document.addEventListener('click', async (e) => {
       case 'cat-activity': ui.filter = { cat: id, acct: '', who: '' }; return go('#/activity');
       case 'edit-tx': return go(`#/edit/${id}`);
       case 'toggle-bill': return toggleBill(id);
+      case 'adjust-charge': return adjustCharge(id, el.dataset.occ);
+      case 'add-card-charge': return editBill(null, { payWith: id, dueDay: 1 });
       case 'toggle-stmt': return toggleStatement(id, el.dataset.close);
       case 'edit-stmt': return editStatement(id, el.dataset.close);
       case 'goto-cards': return go('#/cards');

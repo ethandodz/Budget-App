@@ -71,10 +71,14 @@ export function statementDue(acct, dateStr) {
  * from the card's statement, and whether it has been paid. */
 export function statementInfo(state, acct, close) {
   const r = D.statementFor(close, acct.closingDay || 1);
-  const tracked = sum(
+  const logged = sum(
     state.transactions.filter((t) => t.accountId === acct.id && t.date >= r.start && t.date <= r.close),
     (t) => t.amount,
   );
+  // recurring charges set to hit this card (not yet adjusted by hand)
+  const charges = cardCharges(state, r.start, r.close).filter((c) => c.accountId === acct.id);
+  const scheduled = sum(charges.filter((c) => !c.override), (c) => c.amount);
+  const tracked = logged + scheduled;
   const rec = state.statements.find((x) => x.id === stmtId(acct.id, r.close)) || null;
   const balance = rec && Number.isFinite(rec.balance) ? rec.balance : null;
   return {
@@ -83,6 +87,8 @@ export function statementInfo(state, acct, close) {
     close: r.close,
     due: D.dueAfter(r.close, acct.dueDay || 1),
     tracked,
+    scheduled,
+    charges,
     balance,
     amount: balance ?? tracked,
     paid: !!rec?.paid,
@@ -116,7 +122,7 @@ export function makePeriodOf(state) {
   const byDue = cardMode(state) === 'due';
   const accts = new Map(state.accounts.map((a) => [a.id, a]));
   return (t) => {
-    if (t.billId) return t.billPeriod;
+    if (t.billId && !t.billOcc) return t.billPeriod;
     const a = byDue ? accts.get(t.accountId) : null;
     if (a && a.type === 'credit') return D.periodKeyFor(statementDue(a, t.date).due, sd);
     return D.periodKeyFor(t.date, sd);
@@ -166,7 +172,15 @@ export function categorySummaries(state, key) {
     });
 }
 
-/* ---------- Fixed bills ---------- */
+/* ---------- Fixed bills ----------
+ * A bill is either paid from the bank (you tick it off) or charged
+ * automatically to a credit card (bill.cardId) on its day each month. Card
+ * charges post by themselves, land on the statement covering the charge
+ * date, and - in pay-when-due mode - count in the month that card bill is
+ * due, just like a purchase.
+ */
+
+export const billCard = (state, bill) => (bill.cardId && state.accounts.find((a) => a.id === bill.cardId && a.type === 'credit')) || null;
 
 export function billDueInPeriod(bill, key, sd = 1) {
   for (const n of [-1, 0, 1]) {
@@ -177,24 +191,62 @@ export function billDueInPeriod(bill, key, sd = 1) {
   return null;
 }
 
-export function billStatus(state, key) {
+// Every automatic card charge with a charge date between start and end.
+// `occ` ("YYYY-MM") names the month of that charge; a transaction with
+// { billId, billOcc } replaces the usual amount for that one month.
+export function cardCharges(state, start, end) {
+  const out = [];
+  const s = D.parse(start);
+  for (const bill of state.bills) {
+    const card = billCard(state, bill);
+    if (!card) continue;
+    for (let i = -1; i < 400; i++) {
+      const y = s.getFullYear();
+      const m = s.getMonth() + i;
+      const first = new Date(y, m, 1);
+      if (D.iso(first) > end) break;
+      const date = D.iso(D.dateOn(y, m, bill.dueDay || 1));
+      const occ = `${first.getFullYear()}-${D.pad(first.getMonth() + 1)}`;
+      if (date < start || date > end || (bill.startPeriod && occ < bill.startPeriod)) continue;
+      const override = state.transactions.find((t) => t.billId === bill.id && t.billOcc === occ) || null;
+      out.push({ bill, date, occ, accountId: card.id, card, amount: override ? override.amount : bill.amount || 0, override });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/* Fixed bills for a budget month. Each entry: { bill, due, amount, paid,
+ * card, charged, occ }. `paid` is the payment transaction for bank bills;
+ * card charges count as done once their charge date has passed. */
+export function billStatus(state, key, todayStr = D.today()) {
   const sd = startDay(state);
-  return state.bills
-    .filter((b) => !b.startPeriod || b.startPeriod <= key)
-    .map((bill) => ({
-      bill,
-      due: billDueInPeriod(bill, key, sd),
-      paid: state.transactions.find((t) => t.billId === bill.id && t.billPeriod === key) || null,
-    }))
-    .sort((a, b) => (a.due || '').localeCompare(b.due || ''));
+  const periodOf = makePeriodOf(state);
+  const out = [];
+  const { start } = D.periodRange(key, sd);
+  // charges that could count in this month: from ~3 months before
+  const charges = cardCharges(state, D.addDaysIso(start, -100), D.addDaysIso(start, 45));
+  for (const bill of state.bills) {
+    const card = billCard(state, bill);
+    if (card) {
+      for (const c of charges) {
+        if (c.bill !== bill || periodOf({ accountId: card.id, date: c.date }) !== key) continue;
+        out.push({ bill, due: c.date, amount: c.amount, paid: c.override, card, occ: c.occ, charged: c.date <= todayStr, adjusted: !!c.override });
+      }
+      continue;
+    }
+    if (bill.startPeriod && bill.startPeriod > key) continue;
+    const paid = state.transactions.find((t) => t.billId === bill.id && t.billPeriod === key) || null;
+    out.push({ bill, due: billDueInPeriod(bill, key, sd), amount: paid ? paid.amount : bill.amount || 0, paid, card: null, charged: false });
+  }
+  return out.sort((a, b) => (a.due || '').localeCompare(b.due || ''));
 }
 
 /* ---------- The month at a glance ---------- */
 
-export function overview(state, key) {
+export function overview(state, key, todayStr = D.today()) {
   const { start, end } = D.periodRange(key, startDay(state));
   const cats = categorySummaries(state, key);
-  const bills = billStatus(state, key);
+  const bills = billStatus(state, key, todayStr);
   const pay = paychecks(state, start, end);
   const byDue = cardMode(state) === 'due';
   const cards = state.accounts
@@ -206,7 +258,8 @@ export function overview(state, key) {
   // before you started tracking, interest, fees) is counted on top.
   const cardAdjust = byDue ? sum(cards, (c) => (c.balance === null ? 0 : c.balance - c.tracked)) : 0;
   const income = sum(pay, (p) => p.amount);
-  const billsTotal = sum(bills, (b) => (b.paid ? b.paid.amount : b.bill.amount));
+  const billsTotal = sum(bills, (b) => b.amount);
+  const done = (b) => (b.card ? b.charged : !!b.paid);
   const budgetTotal = sum(cats, (c) => c.budget);
   return {
     cats,
@@ -220,8 +273,8 @@ export function overview(state, key) {
     unassigned: income - billsTotal - budgetTotal,
     catSpent: sum(cats, (c) => c.spent) + cardAdjust,
     leftToSpend: sum(cats, (c) => c.remaining) - cardAdjust,
-    billsPaid: sum(bills.filter((b) => b.paid), (b) => b.paid.amount),
-    billsUnpaid: sum(bills.filter((b) => !b.paid), (b) => b.bill.amount),
+    billsPaid: sum(bills.filter(done), (b) => b.amount),
+    billsUnpaid: sum(bills.filter((b) => !done(b)), (b) => b.amount),
   };
 }
 
@@ -236,8 +289,8 @@ export function upcoming(state, todayStr, days = 31) {
     items.push({ kind: 'pay', date: p.date, label: p.income.name, amount: p.amount });
   }
   for (const key of [cur, D.shiftPeriod(cur, 1), D.shiftPeriod(cur, 2)]) {
-    for (const b of billStatus(state, key)) {
-      if (b.paid || !b.due || b.due > end) continue;
+    for (const b of billStatus(state, key, todayStr)) {
+      if (b.card || b.paid || !b.due || b.due > end) continue;
       if (b.due < todayStr && key !== cur) continue;
       items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.bill.amount, overdue: b.due < todayStr });
     }
