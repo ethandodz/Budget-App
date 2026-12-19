@@ -118,15 +118,38 @@ test('upcoming lists unpaid bills and card payments in date order', () => {
     transactions: [{ id: '1', date: '2026-12-01', amount: 3000, categoryId: 'g', accountId: 'visa' }],
   });
   const items = B.upcoming(s, '2026-12-19', 31);
+  // only from today on: December's unticked mortgage is in soFar().pastDue
   assert.deepEqual(
     items.map((i) => [i.kind, i.date, i.amount]),
     [
-      ['bill', '2026-12-01', 200000], // this month's mortgage, not ticked off yet
       ['bill', '2027-01-01', 200000],
       ['card', '2027-01-05', 3000],
     ],
   );
-  assert.equal(items[0].overdue, true);
+  assert.deepEqual(B.soFar(s, '2026-12-19').pastDue.map((i) => [i.label, i.date]), [['Mortgage', '2026-12-01']]);
+});
+
+test('starting mid-month: paychecks received, unticked bills, card balance from unplanned money first', () => {
+  const s = base({
+    incomes: [{ id: 'p', name: 'Pay', amount: 250000, frequency: 'biweekly', anchorDate: '2026-12-04' }],
+    bills: [{ id: 'm', name: 'Mortgage', amount: 200000, dueDay: 1 }],
+    accounts: [{ id: 'visa', name: 'Visa', type: 'credit', closingDay: 28, dueDay: 22 }],
+    // statement closing Nov 28, due Dec 22: typed in, nothing itemised
+    statements: [{ id: 'visa_2026-11-28', accountId: 'visa', close: '2026-11-28', balance: 250000, paid: false }],
+    transactions: [{ id: 'g1', categoryId: 'g', amount: 10000, date: '2026-12-10' }],
+  });
+  const f = B.soFar(s, '2026-12-19');
+  assert.deepEqual(f.received.map((p) => p.date), ['2026-12-04', '2026-12-18']);
+  assert.equal(f.receivedTotal, 500000);
+  assert.deepEqual(f.pastDue.map((i) => i.label), ['Mortgage']); // the Visa is due Dec 22, still ahead
+  const ov = B.overview(s, '2026-12', '2026-12-19');
+  // income 5000 − mortgage 2000 − groceries 600 = 2400 unplanned; the 2500 Visa balance uses 2400 of it
+  assert.equal(ov.unassigned, 240000);
+  assert.equal(ov.cardFromUnplanned, 240000);
+  assert.equal(ov.unplanned, 0);
+  assert.equal(ov.leftToSpend, 60000 - 10000 - 250000 + 240000);
+  // the wrap-up still counts all of it
+  assert.equal(B.monthWrap(s, '2026-12', '2026-12-19').leftOver, 500000 - 200000 - 10000 - 250000);
 });
 
 test('money parsing and formatting', () => {

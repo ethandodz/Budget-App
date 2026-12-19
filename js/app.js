@@ -98,14 +98,34 @@ function renderHome() {
   const upIn = sum(up.filter((i) => i.kind === 'pay'), (i) => i.amount);
   const upOut = sum(up.filter((i) => i.kind !== 'pay'), (i) => i.amount);
   const upSub = (i) =>
-    i.kind === 'pay' ? 'Payday' : i.overdue ? 'Due date passed — paid? Tick it off below' : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement balance') : i.estimate ? 'Bill — estimate' : 'Bill';
-  const upcoming = up.length
+    i.kind === 'pay' ? (i.date === D.today() ? 'Payday — today!' : 'Payday') : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement balance') : i.estimate ? 'Bill — estimate' : 'Bill';
+  const sf = isCur ? B.soFar(S()) : null;
+  const receivedLine = sf && sf.received.length
+    ? `<div class="sub flow">✓ Already received this month: <b class="pos">+${money(sf.receivedTotal)}</b> · ${sf.received.map((p) => `${esc(p.income.name)} ${esc(D.short(p.date))}`).join(', ')}</div>`
+    : '';
+  const pastDue = sf && sf.pastDue.length
+    ? `<section class="card">
+        <h2>Already due — paid? <small>${money(sf.pastDueTotal)}</small></h2>
+        <p class="hint">The due date for these has passed but they aren't ticked off. If they were paid before you started using the app, tap <b>All of these are paid</b>.</p>
+        <ul class="rows">${sf.pastDue
+          .map((i) => `<li class="row">
+            ${i.kind === 'bill'
+              ? `<button class="check" data-act="toggle-bill" data-id="${i.bill.id}"${i.occ ? ` data-occ="${i.occ}"` : ''} aria-label="Mark paid"></button>`
+              : `<button class="check" data-act="toggle-stmt" data-id="${i.acct.id}" data-close="${i.close}" aria-label="Mark paid"></button>`}
+            <div class="grow"><div>${esc(i.label)}</div><div class="sub">Was due ${esc(D.short(i.date))}</div></div>
+            <div class="amt">${money(i.amount)}</div></li>`)
+          .join('')}</ul>
+        <button class="btn wide" data-act="mark-past-paid">All of these are paid</button>
+      </section>`
+    : '';
+  const upcoming = up.length || receivedLine
     ? `<section class="card">
         <h2>Coming up <small>next 31 days</small></h2>
-        <div class="sub flow">Coming in <b class="pos">+${money(upIn)}</b> · going out <b>−${money(upOut)}</b></div>
+        ${receivedLine}
+        ${up.length ? `<div class="sub flow">Still coming in <b class="pos">+${money(upIn)}</b> · going out <b>−${money(upOut)}</b></div>` : ''}
         <ul class="rows">${up
           .map(
-            (i) => `<li class="row ${i.overdue ? 'overdue' : ''} ${i.kind === 'pay' ? 'payday' : ''}">
+            (i) => `<li class="row ${i.kind === 'pay' ? 'payday' : ''}">
               <div class="date-chip">${esc(D.short(i.date))}</div>
               <div class="grow"><div>${esc(i.label)}</div><div class="sub">${upSub(i)}</div></div>
               <div class="amt ${i.kind === 'pay' ? 'pos' : ''}">${i.kind === 'pay' ? money(i.amount, { sign: true }) : money(i.amount)}</div>
@@ -135,7 +155,7 @@ function renderHome() {
   const adjustRow = ov.cardAdjust
     ? `<li class="cat-row" data-act="goto-cards"><div class="cat-top"><span class="dot" style="background:#94a3b8"></span>
         <span class="grow">Card balances not itemized</span><span class="amt ${ov.cardAdjust > 0 ? 'neg' : 'pos'}">${ov.cardAdjust > 0 ? '−' : '+'}${money(Math.abs(ov.cardAdjust))}</span></div>
-        <div class="sub">Difference between the statement balances you entered and the purchases logged here</div></li>`
+        <div class="sub">Statement balances you entered, minus the purchases logged here (often purchases from before you started using the app).${ov.cardFromUnplanned ? ` <b>${money(ov.cardFromUnplanned)}</b> of it is paid from your unplanned money${ov.cardAdjust > ov.cardFromUnplanned ? `; the other <b>${money(ov.cardAdjust - ov.cardFromUnplanned)}</b> comes out of what's left to spend` : ', so it doesn\'t reduce what\'s left to spend'}.` : ov.cardAdjust > 0 ? ' It comes out of what\'s left to spend.' : ''}</div></li>`
     : '';
 
   // Fixed payments: bills + (in pay-when-due mode) the card bills due this month
@@ -197,11 +217,12 @@ function renderHome() {
         <div><span>${payCount ? `${payCount} paycheck${payCount === 1 ? '' : 's'}` : 'Income'}</span><b>${money(ov.income)}</b></div>
         <div><span>Bills</span><b>${money(ov.billsTotal)}</b></div>
         <div><span>Budgeted</span><b>${money(ov.budgetTotal)}</b></div>
-        <div><span>${ov.unassigned < 0 ? 'Over-planned' : 'Unplanned'}</span><b class="${ov.unassigned < 0 ? 'neg' : ''}">${money(ov.unassigned)}</b></div>
+        <div><span>${ov.unplanned < 0 ? 'Over-planned' : 'Unplanned'}</span><b class="${ov.unplanned < 0 ? 'neg' : ''}">${money(ov.unplanned)}</b></div>
       </div>
     </section>
     ${setup}
     ${isCur ? recentActivity() : ''}
+    ${pastDue}
     ${upcoming}
     <section class="card">
       <h2>Spending <small>${money(ov.catSpent)} spent</small></h2>
@@ -1053,6 +1074,22 @@ function soonNames(items) {
   return names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3} more` : '');
 }
 
+// Tick off everything whose due date has passed (paid before using the app).
+function markPastPaid() {
+  const sf = B.soFar(S());
+  if (!sf.pastDue.length || !confirm(`Mark ${sf.pastDue.length} payment${sf.pastDue.length === 1 ? '' : 's'} as paid on their due dates?`)) return;
+  for (const i of sf.pastDue) {
+    if (i.kind === 'card') {
+      const id = B.stmtId(i.acct.id, i.close);
+      store.put('statements', { ...(store.get('statements', id) || { id, accountId: i.acct.id, close: i.close }), paid: true });
+    } else {
+      store.put('transactions', { billId: i.bill.id, billPeriod: sf.key, ...(i.occ ? { billDate: i.occ } : {}), categoryId: null, amount: i.amount, date: i.date, accountId: i.bill.accountId || null, who: me(), note: '', createdAt: Date.now() });
+    }
+  }
+  toast('Marked as paid');
+  render();
+}
+
 /* ---------- Month wrap-up & transfers to savings ---------- */
 
 function wrapCard(key) {
@@ -1311,6 +1348,7 @@ document.addEventListener('click', async (e) => {
       case 'cat-activity': ui.filter = { cat: id, acct: '', who: '' }; return go('#/activity');
       case 'edit-tx': return go(`#/edit/${id}`);
       case 'toggle-bill': return toggleBill(id, el.dataset.occ);
+      case 'mark-past-paid': return markPastPaid();
       case 'add-transfer': return editTransfer(null, el.dataset.period);
       case 'edit-transfer': return editTransfer(id);
       case 'dismiss-wrap': localStorage.setItem(`budget-wrap-seen-${el.dataset.period}`, '1'); return render();

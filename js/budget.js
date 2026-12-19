@@ -327,6 +327,11 @@ export function overview(state, key, todayStr = D.today()) {
   const billsTotal = sum(bills, (b) => b.amount);
   const done = (b) => (b.card ? b.charged : !!b.paid);
   const budgetTotal = sum(cats, (c) => c.budget);
+  const unassigned = income - billsTotal - budgetTotal;
+  // A card balance bigger than what you logged (often purchases from before
+  // you started using the app) is paid from income nobody budgeted first;
+  // only the rest comes out of the spending categories.
+  const cardFromUnplanned = cardAdjust > 0 ? Math.min(cardAdjust, Math.max(0, unassigned)) : 0;
   return {
     cats,
     bills,
@@ -336,9 +341,11 @@ export function overview(state, key, todayStr = D.today()) {
     income,
     billsTotal,
     budgetTotal,
-    unassigned: income - billsTotal - budgetTotal,
+    unassigned,
+    cardFromUnplanned,
+    unplanned: unassigned - cardFromUnplanned,
     catSpent: sum(cats, (c) => c.spent) + cardAdjust,
-    leftToSpend: sum(cats, (c) => c.remaining) - cardAdjust,
+    leftToSpend: sum(cats, (c) => c.remaining) - cardAdjust + cardFromUnplanned,
     billsPaid: sum(bills.filter(done), (b) => b.amount),
     billsUnpaid: sum(bills.filter((b) => !done(b)), (b) => b.amount),
   };
@@ -356,16 +363,15 @@ export function upcoming(state, todayStr, days = 31) {
   }
   for (const key of [cur, D.shiftPeriod(cur, 1), D.shiftPeriod(cur, 2)]) {
     for (const b of billStatus(state, key, todayStr)) {
-      if (b.card || b.paid || !b.due || b.due > end) continue;
-      if (b.due < todayStr && key !== cur) continue;
-      items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.amount, estimate: b.estimated, overdue: b.due < todayStr });
+      if (b.card || b.paid || !b.due || b.due > end || b.due < todayStr) continue;
+      items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.amount, estimate: b.estimated });
     }
   }
   for (const acct of state.accounts.filter((a) => a.type === 'credit')) {
     const info = cardInfo(state, acct, todayStr);
     for (const [st, open] of [[info.last, false], [info.current, true]]) {
-      if (st.paid || st.amount <= 0 || st.due > end) continue;
-      items.push({ kind: 'card', date: st.due, label: `${acct.name} payment`, amount: st.amount, estimate: open, overdue: st.due < todayStr });
+      if (st.paid || st.amount <= 0 || st.due > end || st.due < todayStr) continue;
+      items.push({ kind: 'card', date: st.due, label: `${acct.name} payment`, amount: st.amount, estimate: open });
     }
   }
   // paychecks first on the same day
@@ -434,4 +440,29 @@ export function monthWrap(state, key, todayStr = D.today()) {
     moved,
     canMove: Math.max(0, leftOver - moved),
   };
+}
+
+/* ---------- This month so far ----------
+ * Paychecks already received this month, and bills / card payments whose
+ * due date has passed but that aren't ticked off (usually: already paid
+ * before you started using the app). */
+export function soFar(state, todayStr = D.today()) {
+  const sd = startDay(state);
+  const key = D.periodKeyFor(todayStr, sd);
+  const { start } = D.periodRange(key, sd);
+  const yesterday = D.addDaysIso(todayStr, -1);
+  const received = yesterday >= start ? paychecks(state, start, yesterday) : [];
+  const due = [];
+  for (const b of billStatus(state, key, todayStr)) {
+    if (b.card || b.paid || !b.due || b.due >= todayStr) continue;
+    due.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: b.amount, bill: b.bill, occ: b.repeat ? b.occ : null });
+  }
+  for (const acct of state.accounts.filter((a) => a.type === 'credit')) {
+    for (const st of statementsDueIn(state, acct, key)) {
+      if (st.paid || st.amount <= 0 || st.due >= todayStr) continue;
+      due.push({ kind: 'card', date: st.due, label: `${acct.name} payment`, amount: st.amount, acct, close: st.close });
+    }
+  }
+  due.sort((a, b) => a.date.localeCompare(b.date));
+  return { key, received, receivedTotal: sum(received, (p) => p.amount), pastDue: due, pastDueTotal: sum(due, (i) => i.amount) };
 }
