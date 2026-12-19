@@ -54,7 +54,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v23'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v24'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -1427,6 +1427,7 @@ function renderCalendar() {
   const today = D.today();
   const days = B.calendarDays(S(), start, end, today);
   const sel = ui.calDay && monthOf(ui.calDay) === m ? ui.calDay : monthOf(today) === m ? today : start;
+  ui.calSel = sel;
   const atFirst = m <= firstMonth();
   const lead = new Date(y, mo, 1).getDay();
   const wk = [...Array(7)].map((_, i) => new Date(2023, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
@@ -2074,6 +2075,7 @@ document.addEventListener('click', async (e) => {
       case 'edit-paycheck': return editPaycheck(id, el.dataset.date);
       case 'add-deposit': return editDeposit(null);
       case 'edit-deposit': return editDeposit(id);
+      case 'fab': return route().name === 'calendar' && route().id !== 'meeting' && ui.calSel ? addOn(ui.calSel) : go('#/add');
       case 'cal-month': ui.calMonth = shiftMonth(calMonth(), Number(el.dataset.n)); ui.calDay = null; return render();
       case 'cal-day': ui.calDay = el.dataset.date; render(); return document.getElementById('calday')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       case 'cal-today': ui.calMonth = null; ui.calDay = null; return render();
@@ -2171,11 +2173,12 @@ function render() {
   ui.pendingRender = false;
   const r = route();
   if (ui.updateReady && !dlg.open && r.name !== 'add' && r.name !== 'edit') return location.reload();
-  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'edit' && a.dataset.route === 'add')));
+  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name));
   const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', calendar: 'Calendar', bills: 'Fixed payments', trend: 'Money over time' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
+  document.getElementById('fab').hidden = !(r.name === 'home' || r.name === 'calendar');
   if (r.name === 'calendar') r.id === 'meeting' ? renderMeeting() : renderCalendar();
   else if (r.name === 'add') (r.id === 'income' ? renderIncome() : renderAdd(null, r.id?.startsWith('c:') ? decodeURIComponent(r.id.slice(2)) : null));
   else if (r.name === 'edit') renderAdd(r.id);
