@@ -289,7 +289,7 @@ function categoryTiles(ov, pace, { isCur, byDue }) {
       const tick = isCur && c.available > 0 && pace.frac > 0 && pace.frac < 1 ? `<i class="tick" style="left:${(pace.frac * 100).toFixed(1)}%" title="Where you'd be today"></i>` : '';
       return `<div class="tile ${c.status}">
         <button class="tile-main" data-act="cat-activity" data-id="${c.cat.id}">
-          <span class="tile-name"><i class="dot" style="background:${esc(c.cat.color || '#888')}"></i>${esc(c.cat.name)}</span>
+          <span class="tile-name" title="${esc(c.cat.name)}"><i class="dot" style="background:${esc(c.cat.color || '#888')}"></i><span class="tile-nm">${esc(c.cat.name)}</span></span>
           <span class="tile-left ${c.remaining < 0 ? 'neg' : ''}">${c.remaining < 0 ? `${money(-c.remaining)} over` : `${money(c.remaining)} left`}</span>
           <span class="tile-bar"><i style="width:${pct.toFixed(1)}%;background:${c.remaining < 0 ? 'var(--neg)' : esc(c.cat.color || 'var(--accent)')}"></i>${tick}</span>
           <span class="tile-sub">${money(c.spent)} of ${money(c.available)}${c.carry ? ' · incl. rollover' : ''}</span>

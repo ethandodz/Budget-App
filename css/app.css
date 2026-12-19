@@ -408,3 +408,10 @@ details.more-opts[open] > summary { margin-bottom: 8px; }
 .fold > summary .grow { flex: 1 0 auto; }
 .fold > summary small { flex: 1 1 200px; min-width: 0; order: 3; text-align: left; }
 .fold > summary .chev { order: 2; }
+/* two equal columns, however long a category name is */
+.tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tile { min-width: 0; }
+.tile-name > :last-child, .tile-name { min-width: 0; }
+.tile-left { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
