@@ -475,3 +475,7 @@ body:has(.fab:not([hidden])) main { padding-bottom: 72px; }
 .alert { display: block; background: color-mix(in srgb, var(--neg) 12%, var(--card)); border: 1px solid color-mix(in srgb, var(--neg) 40%, transparent); color: var(--text); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; font-size: 14px; line-height: 1.4; }
 .alert .btn { margin-top: 10px; }
 a.alert-link { text-decoration: none; }
+.save-box { margin-top: 12px; }
+.save-box .link { display: block; margin: 8px auto 0; }
+.wrap-banner .btn { margin-top: 10px; flex-basis: 100%; }
+.wrap-banner { flex-wrap: wrap; }

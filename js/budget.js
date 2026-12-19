@@ -934,3 +934,28 @@ export function checkingTimeline(state, key, todayStr = D.today()) {
   const nextPay = short ? rows.find((r) => r.kind === 'pay' && r.date > low.date) || null : null;
   return { key, open, rows, end: bal, low, short, below: short ? below : null, nextPay, isFirst: key === first };
 }
+
+/* ---------- What to move to savings ----------
+ * Everything left over from a finished period (under budget + income you
+ * never budgeted), minus what's already moved, but never so much that
+ * checking would go below $0 before the next paycheck: if it would, the
+ * rest can move after that paycheck. */
+export function savingsSuggestion(state, key, todayStr = D.today()) {
+  const w = monthWrap(state, key, todayStr);
+  const next = D.shiftPeriod(key, 1);
+  const t = checkingTimeline(state, next, todayStr);
+  const { start, end } = D.periodRange(next, startDay(state));
+  const from = todayStr > start ? todayStr : start;
+  let balance = t.open;
+  let low = null;
+  for (const r of t.rows) {
+    if (r.date < from) { balance = r.balance; continue; }
+    if (!low) low = { date: from, balance };
+    if (r.balance < low.balance) low = { date: r.date, balance: r.balance };
+  }
+  if (!low) low = { date: from, balance: t.end };
+  const safe = Math.max(0, low.balance);
+  const suggest = from > end ? w.canMove : Math.min(w.canMove, safe);
+  const nextPay = suggest < w.canMove ? t.rows.find((r) => r.kind === 'pay' && r.date > low.date) || null : null;
+  return { wrap: w, suggest, rest: w.canMove - suggest, low, nextPay };
+}

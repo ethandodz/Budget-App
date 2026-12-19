@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v26'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v27'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -245,7 +245,7 @@ function heroCard(key, ov, { isCur, isPast, daysLeft, np, tp }) {
     : '';
   const pays = ov.pay.length;
   const why = ov.income
-    ? `${pays ? `${pays} paycheck${pays === 1 ? '' : 's'}` : 'Income'}${ov.extra.length ? ' + extra income' : ''} bring <b>${money(ov.income)}</b>. Bills take ${money(ov.billsTotal)}${ov.cardAdjust > 0 ? ` (including ${money(ov.cardAdjust)} of card balances from before)` : ''}, your spending budget is ${money(ov.budgetTotal)}, and you've spent ${money(spent)} of it.${ov.unplanned > 0 ? ` ${money(ov.unplanned)} isn't planned yet.` : ov.unplanned < 0 ? ` <b>You've planned ${money(-ov.unplanned)} more than comes in.</b>` : ''}`
+    ? `${pays ? `${pays} paycheck${pays === 1 ? '' : 's'}` : 'Income'}${ov.extra.length ? ' + extra income' : ''} bring <b>${money(ov.income)}</b>. Bills take ${money(ov.billsTotal)}${ov.cardAdjust > 0 ? ` (including ${money(ov.cardAdjust)} of card balances from before)` : ''}, your spending budget is ${money(ov.budgetTotal)}, and you've spent ${money(spent)} of it.${ov.unplanned > 0 ? ` ${money(ov.unplanned)} isn't planned yet, so it goes to savings at the end, along with anything you don't spend.` : ov.unplanned < 0 ? ` <b>You've planned ${money(-ov.unplanned)} more than comes in.</b>` : ''}`
     : 'Add your paychecks in Setup to see where your money goes.';
   const label = isPast ? `Left at the end of ${pName(key)}` : `Left to spend${isCur ? ` this ${pu()}` : ` in ${pName(key)}`}`;
   return `<section class="card hero">
@@ -1705,6 +1705,16 @@ function renderMeeting() {
   for (const c of m.over) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🔴</span><div class="grow"><div>${esc(c.cat.name)} is <b class="neg">${money(-c.remaining)} over</b></div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)}</div></div></li>`);
   for (const c of m.fast) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🟠</span><div class="grow"><div>${esc(c.cat.name)} is going fast</div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)} · ${money(c.remaining)} left for ${m.daysLeft} days</div></div></li>`);
   for (const p of m.plansDone.filter((x) => x.status === 'none')) talk.push(`<li class="row tap" data-act="plan-day" data-id="${p.plan.id}" data-date="${p.date}"><span class="tp-ic">❓</span><div class="grow"><div>${esc(p.plan.name || p.cat?.name || 'Planned')} on ${esc(D.short(p.date))}: nothing logged</div><div class="sub">Did it happen? Tap to log it or skip it.</div></div></li>`);
+  const prevKey = D.shiftPeriod(key, -1);
+  if (m.started && prevKey >= B.firstPeriod(S())) {
+    const sg = B.savingsSuggestion(S(), prevKey, today);
+    if (sg.wrap.canMove > 0) {
+      const what = payMode() ? 'Last pay period' : pName(prevKey);
+      talk.push(sg.suggest > 0
+        ? `<li class="row tap" data-act="add-transfer" data-period="${prevKey}" data-amount="${sg.suggest}"><span class="tp-ic">💰</span><div class="grow"><div>${esc(what)} left <b class="pos">${money(sg.wrap.canMove)}</b> over</div><div class="sub">Move ${money(sg.suggest)} to savings${sg.rest > 0 ? ` now and ${money(sg.rest)} after the ${esc(D.short(sg.nextPay?.date || sg.low.date))} paycheck` : ''}. Tap once it's moved.</div></div></li>`
+        : `<li class="row"><span class="tp-ic">💰</span><div class="grow"><div>${esc(what)} left <b class="pos">${money(sg.wrap.canMove)}</b> over</div><div class="sub">Keep it in checking until ${sg.nextPay ? `the ${esc(D.short(sg.nextPay.date))} paycheck` : 'the bills are paid'}, then move it to savings.</div></div></li>`);
+    }
+  }
   for (const c of m.good.slice(0, 3)) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🟢</span><div class="grow"><div>${esc(c.cat.name)} is doing well</div><div class="sub">${money(c.remaining)} left of ${money(c.available)}</div></div></li>`);
 
   const soFar = m.started
@@ -1716,6 +1726,7 @@ function renderMeeting() {
           <div class="plan-row"><span>Spent from categories</span><b>${money(m.catSpent)} <small class="muted">of ${money(m.budgetTotal)}</small></b></div>
           <div class="plan-row total"><span>Left to spend</span><b class="${m.leftToSpend < 0 ? 'neg' : ''}">${m.leftToSpend < 0 ? '−' : ''}${money(Math.abs(m.leftToSpend))}</b></div>
         </div>
+        ${(() => { const u = B.overview(S(), key, today).unassigned; return u > 0 ? `<div class="sub flow">💰 Stay on budget and at least <b class="pos">${money(u)}</b> goes to savings at the end of this ${pu()}, plus whatever is left in your categories.</div>` : ''; })()}
         <div class="day-head">Past 7 days · ${money(m.week.total)} in ${m.week.count} purchase${m.week.count === 1 ? '' : 's'}</div>
         ${m.week.cats.length ? `<ul class="rows">${m.week.cats.map((x) => `<li class="row"><span class="cdot" style="background:${esc(x.cat?.color || 'var(--muted)')}"></span><div class="grow">${esc(x.cat?.name || 'Other')}</div><div class="amt">${money(x.amount)}</div></li>`).join('')}</ul>` : '<p class="hint">Nothing logged in the past 7 days.</p>'}
         ${m.plansDone.length
@@ -1960,10 +1971,7 @@ function wrapCard(key) {
     ${catRows ? `<ul class="rows">${catRows}</ul>` : ''}
     ${rollRows ? `<ul class="rows">${rollRows}</ul>` : ''}
     ${tRows ? `<h3>Moved to savings</h3><ul class="rows">${tRows}</ul>` : ''}
-    ${w.leftOver > 0
-      ? `<p class="save-line">${w.moved ? 'You can still move' : 'You can move'} <b>${money(w.canMove)}</b> to savings${w.moved ? ` (${money(w.moved)} already moved)` : ''}.</p>
-         ${w.canMove > 0 ? `<button class="btn primary wide" data-act="add-transfer" data-period="${key}">Record a transfer to savings</button>` : ''}`
-      : `<p class="hint">Nothing left over to move to savings this ${pu()}.</p>`}
+    ${w.leftOver > 0 ? saveBox(key) : `<p class="hint">Nothing left over to move to savings this ${pu()}.</p>`}
   </section>`;
 }
 
@@ -1976,16 +1984,36 @@ function wrapBanner(key) {
   const w = B.monthWrap(S(), prev);
   if (w.transfers.length && !w.canMove) return '';
   const label = D.periodLabel(prev, sd());
+  const sg = B.savingsSuggestion(S(), prev);
   return `<section class="card wrap-banner">
     <div class="grow tap" data-act="period" data-n="-1">
       <div><b>${esc(label)} is done.</b> ${w.leftOver >= 0 ? `You finished <b class="pos">${money(w.leftOver)} under budget</b>.` : `You went <b class="neg">${money(-w.leftOver)} over</b>.`}</div>
-      <div class="sub">${w.canMove > 0 ? `${money(w.canMove)} could go to savings · ` : ''}See the wrap-up ›</div>
+      <div class="sub">See the wrap-up ›</div>
     </div>
     <button class="icon-btn" data-act="dismiss-wrap" data-period="${prev}" aria-label="Hide">×</button>
+    ${sg.suggest > 0 ? `<button class="btn primary wide" data-act="add-transfer" data-period="${prev}" data-amount="${sg.suggest}">💰 Move ${money(sg.suggest)} to savings</button>` : ''}
   </section>`;
 }
 
-function editTransfer(id, key) {
+// "Move $X to savings": everything left over, keeping enough in checking for bills before payday
+function saveBox(key) {
+  const sg = B.savingsSuggestion(S(), key);
+  const w = sg.wrap;
+  if (w.canMove <= 0) return `<p class="save-line">✓ All ${money(w.moved)} left over is in savings.</p>`;
+  const done = !w.finished ? `<p class="hint">The ${pu()} isn't over yet, so this can still change.</p>` : '';
+  if (sg.suggest <= 0) {
+    return `<div class="save-box"><p class="save-line">${money(w.canMove)} is left over, but keep it in checking for now: bills on ${esc(D.short(sg.low.date))} need it${sg.nextPay ? `. Move it after your ${esc(D.short(sg.nextPay.date))} paycheck` : ''}.</p>${done}</div>`;
+  }
+  return `<div class="save-box">
+    <p class="save-line">Move <b>${money(sg.suggest)}</b> to savings${w.moved ? ` (${money(w.moved)} already moved)` : ''}.</p>
+    ${sg.rest > 0 ? `<p class="hint">${money(w.canMove)} is left over, but keep ${money(sg.rest)} in checking so the bills on ${esc(D.short(sg.low.date))} are covered${sg.nextPay ? `, and move it after your ${esc(D.short(sg.nextPay.date))} paycheck` : ''}.</p>` : ''}
+    ${done}
+    <button class="btn primary wide" data-act="add-transfer" data-period="${key}" data-amount="${sg.suggest}">I moved ${money(sg.suggest)} to savings</button>
+    <button class="link" data-act="add-transfer" data-period="${key}">Moved a different amount</button>
+  </div>`;
+}
+
+function editTransfer(id, key, amount) {
   const rec = id ? store.get('transfers', id) : null;
   const k = rec ? rec.period : key;
   const w = B.monthWrap(S(), k);
@@ -1993,7 +2021,7 @@ function editTransfer(id, key) {
   openForm({
     title: `Savings from ${D.periodLabel(k, sd())}`,
     saveLabel: rec ? 'Save' : 'Record transfer',
-    values: rec ? { ...rec } : { amount: w.canMove, date: D.today() < end ? end : D.today(), note: '' },
+    values: rec ? { ...rec } : { amount: amount ?? w.canMove, date: D.today() < end ? end : D.today(), note: '' },
     fields: [
       { name: 'amount', label: 'Amount moved to savings', type: 'money', hint: rec ? '' : `${money(w.canMove)} was left over and not yet moved.` },
       { name: 'date', label: 'Date', type: 'date' },
@@ -2203,7 +2231,7 @@ document.addEventListener('click', async (e) => {
       case 'cal-goto': ui.calMonth = el.dataset.date.slice(0, 7); ui.calDay = el.dataset.date; return go('#/calendar');
       case 'trend-range': ui.trendRange = el.dataset.range; return render();
       case 'trend-start': return editTrendStart();
-      case 'add-transfer': return editTransfer(null, el.dataset.period);
+      case 'add-transfer': return editTransfer(null, el.dataset.period, el.dataset.amount ? Number(el.dataset.amount) : undefined);
       case 'edit-transfer': return editTransfer(id);
       case 'dismiss-wrap': localStorage.setItem(`budget-wrap-seen-${el.dataset.period}`, '1'); return render();
       case 'adjust-charge': return adjustCharge(id, el.dataset.occ);

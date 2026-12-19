@@ -175,3 +175,18 @@ If the balance would go below $0 (for example the mortgage and a card bill both
 due before the next paycheck), Home and the weekly meeting warn you ahead of
 time: when it goes below $0, how low it gets and which paycheck brings it back
 up, with a button to cover the gap from savings.
+
+## Moving what's left over to savings
+
+At the end of each period, everything left over (category money you didn't
+spend plus income you never budgeted) is what to move to savings:
+- the first days of the next period, Home says "Dec 24 – Jan 20 is done. You
+  finished $X under budget" with a **Move $X to savings** button;
+- the period's wrap-up (‹ on Home) and the weekly meeting show the same;
+- the amount is capped so checking stays at $0 or above until the next
+  paycheck (it says how much to keep and when to move the rest);
+- tap the button once the money is moved; the transfer comes out of the
+  checking balance and the reminder goes away.
+
+During the period, Home and the meeting say how much will go to savings if
+you stay on budget (the money that isn't planned).

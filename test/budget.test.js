@@ -806,3 +806,30 @@ test('checking balance: running total, lowest point, carry-over to the next peri
   assert.equal(t.nextPay.date, '2027-01-07');
   assert.equal(B.checkingTimeline(s, '2027-01-21', '2026-12-20').open, 238053);
 });
+
+test('savings suggestion: everything under budget, but keep enough for bills before payday', () => {
+  const s = payState({
+    settings: { members: ['A', 'B'], monthStartDay: 1, periodMode: 'paycheck', periodAnchor: '2026-12-24', trendStart: '2026-12-24', startBalance: 0 },
+    categories: [{ id: 'g', name: 'Groceries', budget: 74000 }],
+    bills: [{ id: 'm', name: 'Mortgage', amount: 180000, dueDay: 25 }],
+    transactions: [{ id: 't', categoryId: 'g', amount: 50000, date: '2027-01-02' }],
+  });
+  // period 1 (Dec 24 – Jan 20): pay 500000, mortgage Dec 25, groceries 500 of 740
+  const w = B.monthWrap(s, '2026-12-24', '2027-01-21');
+  assert.equal(w.leftOver, 500000 - 180000 - 50000);
+  const sg = B.savingsSuggestion(s, '2026-12-24', '2027-01-21');
+  // next period: Jan 21 +2500 then mortgage Jan 25 −1800; checking starts at 2700
+  assert.equal(sg.suggest, w.canMove);
+  // a big bill before the next paycheck limits it
+  const s2 = payState({
+    settings: { ...s.settings },
+    categories: s.categories,
+    bills: [...s.bills, { id: 'car', name: 'Car', amount: 400000, dueDay: 22 }],
+    transactions: s.transactions,
+  });
+  const sg2 = B.savingsSuggestion(s2, '2026-12-24', '2027-01-21');
+  const t2 = B.checkingTimeline(s2, '2027-01-21', '2027-01-21');
+  assert.ok(sg2.suggest < sg2.wrap.canMove);
+  assert.equal(sg2.suggest, Math.max(0, Math.min(...t2.rows.map((r) => r.balance))));
+  assert.equal(sg2.nextPay.date, '2027-02-04');
+});
