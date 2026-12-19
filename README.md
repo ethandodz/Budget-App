@@ -25,6 +25,13 @@ The **Cards** tab shows each card's last statement (due date, Mark paid) and the
 
 **Paycheck-to-paycheck months (optional).** In Setup, set "Budget month starts on day" to your payday (for example the 15th) and every month runs from payday to payday.
 
+## Who did what
+
+The first time you open the app on a phone, it asks **"Who's using this phone?"**: type both your names and tap the one that's you. The names are shared between your phones. Each phone remembers which of the two of you it belongs to, so renaming either person (Setup → Household) carries over everywhere.
+- New spending defaults to the phone owner's name. You can switch it with the **Who** buttons, for example when logging something your partner bought.
+- The app records who added and who last changed every entry. **Recent activity** on the Home screen shows the latest ("Sam added $18.75 · Dining out · Tacos"), and **Activity** notes "added by …" when someone logged a purchase for the other person.
+- To fix a mix-up: Setup → Household → **Change who's who**.
+
 ## Screens
 
 - **Home**: left to spend, a per-day pace, what's coming up, each category's progress bar, and the bill checklist

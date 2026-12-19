@@ -22,7 +22,24 @@ const period = () => ui.period || currentPeriod();
 const catName = (id) => store.get('categories', id)?.name || 'Uncategorized';
 const acctName = (id) => store.get('accounts', id)?.name || '';
 const members = () => S().settings.members.filter(Boolean);
-const me = () => localStorage.getItem('budget-me') || members()[0] || '';
+/* Which person uses this phone: remembered as a position (person 1 or 2),
+ * not a name, so renaming on either phone carries over. */
+const SLOT_KEY = 'budget-me-slot';
+function mySlot() {
+  const raw = localStorage.getItem(SLOT_KEY);
+  if (raw === '0' || raw === '1') return Number(raw);
+  const legacy = localStorage.getItem('budget-me'); // older versions stored the name
+  const i = legacy ? S().settings.members.indexOf(legacy) : -1;
+  if (i >= 0) {
+    localStorage.setItem(SLOT_KEY, String(i));
+    return i;
+  }
+  return null;
+}
+const me = () => (mySlot() === null ? '' : S().settings.members[mySlot()] || '');
+const DEFAULT_NAMES = ['Me', 'Partner'];
+const needsWho = () => mySlot() === null || !me() || DEFAULT_NAMES.includes(me());
+store.whoami = me;
 
 function toast(msg) {
   const el = document.getElementById('toast');
@@ -176,6 +193,7 @@ function renderHome() {
       </div>
     </section>
     ${setup}
+    ${isCur ? recentActivity() : ''}
     ${upcoming}
     <section class="card">
       <h2>Spending <small>${money(ov.catSpent)} spent</small></h2>
@@ -183,6 +201,43 @@ function renderHome() {
     </section>
     ${fixed}
   `;
+}
+
+function ago(ms) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h ago`;
+  if (h < 48) return 'yesterday';
+  return D.short(D.iso(new Date(ms)));
+}
+
+// The latest things either of you added or changed.
+function recentActivity() {
+  const since = Date.now() - 7 * 86400000;
+  const items = S()
+    .transactions.filter((t) => (t.updatedAt || t.createdAt || 0) > since)
+    .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+    .slice(0, 5);
+  if (!items.length) return '';
+  const rows = items.map((t) => {
+    const edited = t.updatedBy && t.updatedAt - (t.createdAt || 0) > 60000;
+    const person = (edited ? t.updatedBy : t.createdBy || t.who) || 'Someone';
+    const bill = t.billId ? store.get('bills', t.billId) : null;
+    const what = bill
+      ? t.billOcc
+        ? `changed ${bill.name} to ${money(t.amount)}`
+        : `paid ${bill.name} · ${money(t.amount)}`
+      : `${edited ? 'edited' : 'added'} ${money(t.amount)} · ${catName(t.categoryId)}${t.note ? ` · ${t.note}` : ''}`;
+    const isMe = person === me();
+    const act = t.billOcc ? `data-act="adjust-charge" data-id="${t.billId}" data-occ="${t.billOcc}"` : `data-act="edit-tx" data-id="${t.id}"`;
+    return `<li class="row tap" ${act}>
+      <span class="avatar ${isMe ? 'me' : ''}">${esc((person[0] || '?').toUpperCase())}</span>
+      <div class="grow"><div><b>${esc(isMe ? 'You' : person)}</b> ${esc(what)}</div><div class="sub">${esc(ago(t.updatedAt || t.createdAt))}</div></div>
+    </li>`;
+  });
+  return `<section class="card"><h2>Recent activity</h2><ul class="rows">${rows.join('')}</ul></section>`;
 }
 
 /* ---------- Add / edit a transaction ---------- */
@@ -346,7 +401,8 @@ function renderActivity() {
                     const cat = t.billId ? null : store.get('categories', t.categoryId);
                     const title = t.billId ? store.get('bills', t.billId)?.name || 'Bill' : t.note || cat?.name || 'Spending';
                     const kind = t.billOcc ? (t.date > D.today() ? 'Automatic charge (scheduled)' : 'Automatic charge') : t.billId ? 'Fixed bill' : t.note ? cat?.name || '' : '';
-                    const subParts = [kind, acctName(t.accountId), members().length > 1 ? t.who : ''].filter(Boolean);
+                    const addedBy = t.createdBy && t.createdBy !== t.who ? `added by ${t.createdBy}` : '';
+                    const subParts = [kind, acctName(t.accountId), members().length > 1 ? t.who : '', addedBy].filter(Boolean);
                     const act = t.billOcc ? `data-act="adjust-charge" data-id="${t.billId}" data-occ="${t.billOcc}"` : `data-act="edit-tx" data-id="${t.id}"`;
                     return `<li class="row tap" ${act}>
                       <span class="dot" style="background:${esc(cat?.color || '#94a3b8')}"></span>
@@ -544,8 +600,9 @@ function renderSettings() {
         <label>Person 2 <input data-setting="member1" value="${esc(s.settings.members[1] || '')}"></label>
       </div>
       <label>On this phone, I am
-        <select data-setting="me">${members().map((m) => `<option ${me() === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+        <select data-setting="me">${mySlot() === null ? '<option value="" selected>Choose…</option>' : ''}${S().settings.members.map((m, i) => `<option value="${i}" ${mySlot() === i ? 'selected' : ''}>${esc(m || `Person ${i + 1}`)}</option>`).join('')}</select>
       </label>
+      <button class="link" data-act="ask-who">Change who's who</button>
       <label>Budget month starts on day
         <input type="number" min="1" max="28" data-setting="monthStartDay" value="${s.settings.monthStartDay || 1}">
       </label>
@@ -592,23 +649,82 @@ function ordinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+function setSlot(i) {
+  localStorage.setItem(SLOT_KEY, String(i));
+  localStorage.removeItem('budget-me');
+  Sync.updateMyName(me());
+}
+
+// Rename person i everywhere: settings, and the "who" / "added by" on entries.
+function renameMember(i, name) {
+  const ms = [...S().settings.members];
+  const old = ms[i];
+  const next = String(name || '').trim();
+  if (!next || old === next) return;
+  ms[i] = next;
+  store.setSettings({ members: ms });
+  if (old) {
+    for (const t of S().transactions.filter((x) => x.who === old || x.createdBy === old || x.updatedBy === old)) {
+      const r = { ...t };
+      for (const f of ['who', 'createdBy', 'updatedBy']) if (r[f] === old) r[f] = next;
+      store.put('transactions', r, { quiet: true });
+    }
+  }
+  if (mySlot() === i) Sync.updateMyName(next);
+}
+
+// "Who's using this phone?" — names for both people, and which one is here.
+function askWho() {
+  const ms = S().settings.members;
+  const val = (i) => (DEFAULT_NAMES.includes(ms[i]) ? '' : ms[i] || '');
+  const slot = mySlot();
+  dlg.innerHTML = `<form class="dform" novalidate>
+    <h2>Who's using this phone?</h2>
+    <p class="hint">Type both your names and tap the circle next to yours. Anything added on this phone will be marked with your name, and the names are shared with your partner's phone.</p>
+    ${[0, 1]
+      .map(
+        (i) => `<div class="who-row">
+          <input type="radio" name="slot" value="${i}" id="slot${i}" ${slot === i ? 'checked' : ''} aria-label="This is me">
+          <input name="name${i}" value="${esc(val(i))}" placeholder="${i === 0 ? 'First person\'s name' : 'Second person\'s name'}" autocomplete="off">
+          <label for="slot${i}" class="who-me">This is me</label>
+        </div>`,
+      )
+      .join('')}
+    <p class="neg form-err"></p>
+    <div class="actions"><span class="grow"></span><button type="button" class="btn" data-dlg="later">Later</button><button type="submit" class="btn primary">Save</button></div>
+  </form>`;
+  const form = dlg.querySelector('form');
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const pick = form.querySelector('[name=slot]:checked');
+    const names = [form.name0.value.trim(), form.name1.value.trim()];
+    const err = !names[0] || !names[1] ? 'Type both names.' : names[0].toLowerCase() === names[1].toLowerCase() ? 'Use two different names.' : !pick ? 'Tap "This is me" next to your name.' : '';
+    if (err) return (form.querySelector('.form-err').textContent = err);
+    renameMember(0, names[0]);
+    renameMember(1, names[1]);
+    setSlot(Number(pick.value));
+    dlg.close();
+    toast(`Hi ${me()}! Spending you add here is marked as yours.`);
+    render();
+  };
+  form.querySelector('[data-dlg="later"]').onclick = () => {
+    ui.whoLater = true;
+    dlg.close();
+    flushRender();
+  };
+  form.querySelectorAll('input[name^=name]').forEach((inp, i) => inp.addEventListener('focus', () => !form.querySelector('[name=slot]:checked') && (form[`slot${i}`].checked = true)));
+  dlg.showModal();
+}
+
 function onSetting(el) {
   const k = el.dataset.setting;
   const s = S().settings;
   if (k === 'me') {
-    localStorage.setItem('budget-me', el.value);
-    return toast(`Got it — new spending defaults to ${el.value}`);
+    if (el.value === '') return;
+    setSlot(Number(el.value));
+    return toast(`Got it — this phone is ${me()}'s`);
   }
-  if (k === 'member0' || k === 'member1') {
-    const ms = [...s.members];
-    const i = k === 'member0' ? 0 : 1;
-    const old = ms[i];
-    ms[i] = el.value.trim();
-    store.setSettings({ members: ms });
-    if (old && me() === old) localStorage.setItem('budget-me', ms[i]);
-    // keep "who" on old transactions in step with the rename
-    if (old && ms[i] && old !== ms[i]) for (const t of S().transactions.filter((x) => x.who === old)) store.put('transactions', { ...t, who: ms[i] });
-  }
+  if (k === 'member0' || k === 'member1') renameMember(k === 'member0' ? 0 : 1, el.value);
   if (k === 'cardTiming') {
     store.setSettings({ cardTiming: el.value });
     toast(el.value === 'due' ? 'Card purchases now count in the month the bill is due' : 'Card purchases now count in the month you buy');
@@ -993,6 +1109,7 @@ document.addEventListener('click', async (e) => {
       case 'sync-now':
         await Sync.refresh();
         return toast(Sync.status.pending ? 'Still offline — will retry' : 'Up to date');
+      case 'ask-who': return askWho();
       case 'suggest-code':
         document.getElementById('famcode').value = Sync.suggestCode();
         return;
@@ -1004,7 +1121,11 @@ document.addEventListener('click', async (e) => {
         if (!confirm('Joining replaces the budget on this phone with your family\'s shared budget. Continue?')) return;
         el.disabled = true;
         await Sync.joinFamily(document.getElementById('famcode').value, me());
-        return toast("Joined! You're now sharing a budget.");
+        localStorage.removeItem(SLOT_KEY); // the family's names replace this phone's
+        localStorage.removeItem('budget-me');
+        ui.whoLater = false;
+        toast("Joined! You're now sharing a budget.");
+        return setTimeout(askWho, 600);
       case 'reveal-code':
         el.textContent = el.dataset.code;
         return;
@@ -1043,6 +1164,7 @@ function render() {
   const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
+  if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
   if (r.name === 'add') renderAdd();
   else if (r.name === 'edit') renderAdd(r.id);
   else if (r.name === 'activity') renderActivity();

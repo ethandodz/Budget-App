@@ -322,3 +322,22 @@ test('card charges respect the start month and short months', () => {
   const s = chargeState({ bills: [{ id: 'ins', name: 'Insurance', amount: 9000, dueDay: 31, cardId: 'visa', startPeriod: '2027-01' }] });
   assert.deepEqual(B.cardCharges(s, '2026-12-01', '2027-03-31').map((c) => c.date), ['2027-01-31', '2027-02-28', '2027-03-31']);
 });
+
+test('the store stamps who added and who last changed each entry', async () => {
+  const mem = new Map();
+  globalThis.localStorage ??= { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const { Store } = await import('../js/store.js');
+  const st = new Store();
+  st.whoami = () => 'Alex';
+  const t = st.put('transactions', { date: '2026-12-01', amount: 100, who: 'Alex' });
+  assert.equal(t.createdBy, 'Alex');
+  assert.equal(t.updatedBy, 'Alex');
+  st.whoami = () => 'Sam';
+  const t2 = st.put('transactions', { ...t, amount: 200 });
+  assert.equal(t2.createdBy, 'Alex');
+  assert.equal(t2.updatedBy, 'Sam');
+  assert.equal(t2.createdAt, t.createdAt);
+  const t3 = st.put('transactions', { ...t2, who: 'Samantha' }, { quiet: true });
+  assert.equal(t3.updatedBy, 'Sam');
+  assert.equal(t3.updatedAt, t2.updatedAt);
+});

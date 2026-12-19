@@ -231,6 +231,18 @@ function forgetFamily() {
   changed();
 }
 
+// Update this phone's name in the family's list of phones.
+export async function updateMyName(name) {
+  const code = savedCode();
+  if (!status.familyId || !code || !sb || !name) return;
+  try {
+    const fid = await callFamily('join_family', code, name);
+    if (fid === status.familyId) await loadMembers();
+  } catch (e) {
+    console.warn('could not update name', e);
+  }
+}
+
 // Disconnect another phone (e.g. a lost one). It can rejoin with the code.
 export async function removeDevice(userId) {
   check(await sb.from('family_members').delete().eq('family_id', status.familyId).eq('user_id', userId));

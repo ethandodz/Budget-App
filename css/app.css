@@ -239,3 +239,11 @@ input[hidden] { display: none !important; }
 .recurring .rows { margin: 4px 0; }
 [data-act="suggest-code"] { display: block; margin: -2px 0 14px; }
 .reveal { cursor: pointer; text-decoration: underline dotted; }
+
+/* who's who */
+.who-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.who-row input[type="radio"] { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+.who-row input[name^="name"] { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 16px; }
+.who-row .who-me { margin: 0; font-size: 13px; white-space: nowrap; }
+.avatar { width: 30px; height: 30px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; background: #e9d5ff; color: #6b21a8; }
+.avatar.me { background: var(--accent-soft); color: var(--accent); }

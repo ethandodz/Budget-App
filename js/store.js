@@ -52,6 +52,7 @@ export class Store {
   constructor() {
     this.listeners = new Set();
     this.backend = null;
+    this.whoami = () => ''; // set by the app: the name of the person using this phone
     this.state = this.load();
   }
 
@@ -87,9 +88,19 @@ export class Store {
     return this.state[type].find((r) => r.id === id);
   }
 
-  put(type, rec) {
-    const full = clean({ ...rec, id: rec.id || uid(), updatedAt: Date.now() });
+  // Saves a record, stamping who added / last changed it and when.
+  // { quiet: true } keeps the existing stamps (for bookkeeping edits such
+  // as renaming a person).
+  put(type, rec, { quiet = false } = {}) {
     const list = this.state[type];
+    const id = rec.id || uid();
+    const prev = list.find((r) => r.id === id);
+    const now = Date.now();
+    const by = this.whoami() || undefined;
+    const stamps = quiet
+      ? {}
+      : { updatedAt: now, updatedBy: by, createdAt: rec.createdAt || prev?.createdAt || now, createdBy: rec.createdBy || prev?.createdBy || by };
+    const full = clean({ ...rec, id, ...stamps });
     const i = list.findIndex((r) => r.id === full.id);
     if (i >= 0) list[i] = full;
     else list.push(full);
