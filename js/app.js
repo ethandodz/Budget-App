@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v31'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v32'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -262,7 +262,7 @@ function categoryList(ov, pace) {
       <button class="cl-add" data-act="go" data-href="#/add/c:${encodeURIComponent(c.cat.id)}" aria-label="Add to ${esc(c.cat.name)}">+</button>
     </li>`;
   });
-  return `<section class="card"><ul class="rows">${rows.join('')}</ul></section>`;
+  return `<section class="card"><h2>Categories <button class="link" data-act="edit-cats">Edit ›</button></h2><ul class="rows">${rows.join('')}</ul></section>`;
 }
 
 // Everything else, one row each: Bills and Checking open in place, the rest open a page
@@ -847,8 +847,8 @@ function toggleStatement(accountId, close) {
 }
 
 /* ---------- Settings ---------- */
-function listSection(title, hint, items, addAct, addLabel) {
-  return `<section class="card">
+function listSection(title, hint, items, addAct, addLabel, id = '') {
+  return `<section class="card"${id ? ` id="${id}"` : ''}>
     <h2>${title}</h2>
     ${hint ? `<p class="hint">${hint}</p>` : ''}
     <ul class="rows">${items || '<li class="empty">None yet.</li>'}</ul>
@@ -877,7 +877,7 @@ function renderSettings() {
     .join('');
   const cats = B.categorySummaries(s, homePeriod())
     .map(
-      ({ cat }) => `<li class="row tap" data-act="edit-category" data-id="${cat.id}"><span class="dot" style="background:${esc(cat.color || '#888')}"></span><div class="grow"><div>${esc(cat.name)}</div><div class="sub">${cat.rollover ? 'Unspent money rolls over' : 'Resets every month'}</div></div><div class="amt">${money(cat.budget)}</div></li>`,
+      ({ cat }) => `<li class="row tap" data-act="edit-category" data-id="${cat.id}"><span class="dot" style="background:${esc(cat.color || '#888')}"></span><div class="grow"><div>${esc(cat.name)}</div><div class="sub">${cat.rollover ? 'Unspent money rolls over' : `Resets every ${pu()}`} · tap to change</div></div><div class="amt">${money(cat.budget)}</div></li>`,
     )
     .join('');
   const accts = s.accounts
@@ -974,7 +974,7 @@ function renderSettings() {
     </section>
     ${listSection('Paychecks', 'Each paycheck (take-home, after taxes) and how often it comes. The budget counts each check in the ' + pu() + ' it lands.', income, 'add-income', 'Add paycheck')}
     ${listSection('Fixed payments <a class="link" href="#/bills">open full list ›</a>', 'Same-every-month payments: mortgage, car, insurance, phone, subscriptions. They are set aside before anything else. Ones you pay from the bank get ticked off on the Home screen; ones <b>charged automatically to a card</b> go on that card\'s statement by themselves.', bills, 'add-bill', 'Add fixed payment')}
-    ${listSection('Spending categories', 'Money you spend a little at a time. Turn on <b>rollover</b> for things that are lumpy (gifts, clothes, car repairs) so quiet ' + pu() + 's save up for big ones.', cats, 'add-category', 'Add category')}
+    ${listSection('Spending categories', 'Money you spend a little at a time. Turn on <b>rollover</b> for things that are lumpy (gifts, clothes, car repairs) so quiet ' + pu() + 's save up for big ones.', cats, 'add-category', 'Add category', 'cats-section')}
     ${listSection('Cards & accounts', 'For credit cards, enter the day the statement closes and the day the payment is due — the Cards tab uses them to show each bill.', accts, 'add-account', 'Add card or account')}
     <section class="card"><h2>Sync between phones</h2>${sync}</section>
     <section class="card">
@@ -2342,6 +2342,9 @@ document.addEventListener('click', async (e) => {
       case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount), el.dataset.date);
       case 'start-balance': return editStartBalance();
       case 'go': return go(el.dataset.href);
+      case 'edit-cats':
+        go('#/settings');
+        return setTimeout(() => document.getElementById('cats-section')?.scrollIntoView({ block: 'start' }), 60);
       case 'save-info': return toast('What goes to savings at the end if you spend the rest of your budget as planned — more if you spend less.', 5000);
       case 'min-checking': return editMinChecking();
       case 'scroll-inout': {
