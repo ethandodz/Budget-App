@@ -41,22 +41,29 @@ It opens full-screen like a normal app and works offline.
 
 > On its own, each phone keeps **its own separate data**. To share one budget, set up sync (below).
 
-## Sharing one budget between two phones (Firebase, free)
+## Sharing one budget between two phones (Supabase, free)
 
-Firebase is Google's app backend. Its free tier is far more than a household budget will use. This is a one-time setup of about 10 minutes.
+Supabase is a hosted database with sign-in built in. Its free tier is far more than a household budget will use. This is a one-time setup of about 10 minutes.
 
-1. Go to <https://console.firebase.google.com>, then **Add project**. Name it anything (e.g. `our-budget`); Google Analytics isn't needed.
-2. **Build → Authentication → Get started → Sign-in method → Google → Enable**, then Save.
-3. Still in Authentication: **Settings → Authorized domains → Add domain**, and add `<your-username>.github.io`.
-4. **Build → Firestore Database → Create database** (production mode, any location near you).
-5. In Firestore, open the **Rules** tab, replace everything with the contents of [`firestore.rules`](firestore.rules) from this repo, and click **Publish**. This makes sure only the two of you can see your data.
-6. **Project settings** (gear icon) → **Your apps** → the **Web** icon `</>`. Register the app (any nickname, no hosting needed) and copy the `firebaseConfig = { ... }` block it shows.
-7. On **phone #1**: open the app → **Setup → Sync between phones** → paste the config → **Connect Firebase** → **Sign in with Google** → **Create household**. Everything already on this phone is uploaded. You'll see a **household code**; type your partner's Google email under "Add".
-8. On **phone #2**: paste the same config → sign in with *their* Google account → enter the household code → **Join**.
+1. Sign up at <https://supabase.com> and click **New project**. Name it anything (e.g. `our-budget`), set a database password (you won't need it in the app), and pick a region near you.
+2. When the project is ready, open **SQL Editor → New query**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql) from this repo, and click **Run**. This creates the tables and the security rules that make sure only the two of you can see your data.
+3. **Authentication → Emails (Templates) → Magic Link**: add the code to the email so you can type it into the app. Put this line somewhere in the message body and save:
+   ```
+   <p>Your code: <b>{{ .Token }}</b></p>
+   ```
+   (Typing a code is more reliable than tapping a link. On iPhone, a link opens in Safari instead of the home-screen app.)
+4. **Authentication → URL Configuration**: set **Site URL** to your app's address, e.g. `https://<your-username>.github.io/<repo-name>/`.
+5. **Project Settings → API Keys** (or the **Connect** button at the top of the dashboard): copy the **Project URL** and the **publishable** key (it may be called the `anon` `public` key). **Do not use the secret / `service_role` key**; the app refuses it.
+6. On **phone #1**: open the app → **Setup → Sync between phones** → paste the URL and key → **Connect Supabase** → enter your email → **Email me a code** → type the code → **Create household**. Everything already on this phone is uploaded. You'll see a **household code**; enter your partner's email under "Add".
+7. On **phone #2**: paste the same URL and key → sign in with *their* email → enter the household code → **Join**.
 
-From then on, anything either of you adds appears on the other phone within a second or two, and it still works offline (changes sync when you're back online). The dot in the top-right corner is green while syncing.
+From then on, anything either of you adds shows up on the other phone within a second or two. With no signal, the app keeps working: changes are saved on the phone and upload as soon as you're back online. The dot in the top-right corner is green when everything is uploaded and orange when changes are waiting.
 
-> The Firebase config is not a secret; it only identifies your project. Your data is protected by the sign-in plus the rules from step 5.
+Good to know:
+- The publishable key is meant to be public. Your data is protected by the sign-in plus the security rules from step 2.
+- Free Supabase projects **pause after a week with no activity**. If you take a break, open the Supabase dashboard and click **Restore**. Your data is kept.
+- Supabase's built-in email service only sends a few sign-in emails per hour. That's plenty for two people, since you each sign in once per phone.
+- You can see the raw data anytime in **Table Editor → records**.
 
 ## Backups
 
@@ -65,7 +72,7 @@ From then on, anything either of you adds appears on the other phone within a se
 ## Development
 
 ```bash
-npm test     # budget math tests (Node 18+)
+npm test     # budget math + sync tests (Node 18+)
 npm start    # serve locally at http://localhost:8080
 ```
 
@@ -75,8 +82,10 @@ Files:
 | --- | --- |
 | `js/budget.js` | all budget math: categories, rollover, bills, card statements, upcoming (no UI code) |
 | `js/dates.js` | budget-month and statement-cycle date logic |
-| `js/store.js` | data storage (localStorage, mirrored to Firebase when syncing) |
-| `js/sync.js` | optional Firebase sync |
+| `js/store.js` | data storage (localStorage, mirrored to Supabase when syncing) |
+| `js/sync.js` | optional Supabase sync, with an offline queue |
+| `supabase/schema.sql` | database tables and security rules for Supabase |
+| `vendor/supabase.js` | the Supabase client library (v2.120.1, MIT license), bundled so the app needs no CDN |
 | `js/app.js` | screens and interactions |
 
 Amounts are stored as whole cents. When you change app files, bump `VERSION` in `sw.js` so installed phones pick up the update.

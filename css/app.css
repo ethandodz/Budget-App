@@ -232,3 +232,4 @@ dialog::backdrop { background: rgb(0 0 0 / 40%); }
 .field[hidden] { display: none; }
 .grow.tap { cursor: pointer; }
 .flow { margin: -6px 0 6px; }
+input[hidden] { display: none !important; }

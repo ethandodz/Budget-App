@@ -467,16 +467,22 @@ function renderSettings() {
 
   let sync;
   if (!st.configured) {
-    sync = `<p class="hint">Right now your data lives only on this device. To share one budget between two phones, connect a free Firebase project (one-time, ~10 minutes — steps are in the README), then paste its config here.</p>
-      <textarea id="fbcfg" rows="5" placeholder="const firebaseConfig = { apiKey: ..., authDomain: ..., projectId: ... }"></textarea>
-      <button class="btn primary wide" data-act="save-config">Connect Firebase</button>`;
+    sync = `<p class="hint">Right now your data lives only on this device. To share one budget between two phones, create a free Supabase project (one-time, about 10 minutes; the steps are in the README), then paste its details here.</p>
+      <label>Project URL <input id="sburl" placeholder="https://abcdefgh.supabase.co" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label>Publishable (anon) key <input id="sbkey" placeholder="sb_publishable_… or eyJ…" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <button class="btn primary wide" data-act="save-config">Connect Supabase</button>`;
   } else if (st.error && !st.ready) {
-    sync = `<p class="neg">${esc(st.error)}</p><button class="btn wide" data-act="clear-config">Remove Firebase config</button>`;
+    sync = `<p class="neg">${esc(st.error)}</p><button class="btn wide" data-act="clear-config">Remove Supabase settings</button>`;
   } else if (!st.ready) {
     sync = '<p class="hint">Connecting…</p>';
+  } else if (!st.user && st.codeSentTo) {
+    sync = `<p class="hint">We emailed a code to <b>${esc(st.codeSentTo)}</b>. Type it here. (If the email only has a link, open the link on this phone instead.)</p>
+      <div class="inline"><input id="otp" inputmode="numeric" autocomplete="one-time-code" placeholder="Code from email"><button class="btn primary" data-act="verify-code">Sign in</button></div>
+      <button class="link" data-act="cancel-code">Use a different email</button>`;
   } else if (!st.user) {
-    sync = `<p class="hint">Sign in with Google so the app knows it's you.</p><button class="btn primary wide" data-act="sign-in">Sign in with Google</button>
-      <button class="btn wide" data-act="clear-config">Remove Firebase config</button>`;
+    sync = `<p class="hint">Sign in with your email so the app knows it's you. No password: we'll email you a code.</p>
+      <div class="inline"><input id="email" type="email" autocomplete="email" placeholder="you@example.com"><button class="btn primary" data-act="send-code">Email me a code</button></div>
+      <button class="btn wide" data-act="clear-config">Remove Supabase settings</button>`;
   } else if (!st.householdId) {
     sync = `<p class="hint">Signed in as <b>${esc(st.user.email)}</b>.</p>
       <p class="hint"><b>First person:</b> create the household. Everything on this device gets uploaded.</p>
@@ -485,13 +491,13 @@ function renderSettings() {
       <div class="inline"><input id="hhcode" placeholder="Household code" autocapitalize="characters"><button class="btn" data-act="join-household">Join</button></div>
       <button class="btn wide" data-act="sign-out">Sign out</button>`;
   } else {
-    sync = `<p class="ok">✓ Syncing as <b>${esc(st.user.email)}</b></p>
+    sync = `<p class="ok">✓ Syncing as <b>${esc(st.user.email)}</b>${st.pending ? ` · ${st.pending} change${st.pending === 1 ? '' : 's'} waiting to upload` : ''}</p>
       ${st.error ? `<p class="neg">${esc(st.error)}</p>` : ''}
       <p class="hint">Household code: <b class="code">${esc(st.householdId)}</b></p>
       <div class="sub">Who can access it:</div>
       <ul class="rows">${st.members.map((m) => `<li class="row"><div class="grow">${esc(m)}</div>${m !== st.user.email ? `<button class="link" data-act="remove-member" data-email="${esc(m)}">remove</button>` : ''}</li>`).join('')}</ul>
-      <div class="inline"><input id="newmember" type="email" placeholder="Partner's Google email"><button class="btn" data-act="add-member">Add</button></div>
-      <div class="inline"><button class="btn" data-act="leave-household">Stop syncing on this device</button></div>`;
+      <div class="inline"><input id="newmember" type="email" placeholder="Partner's email"><button class="btn" data-act="add-member">Add</button></div>
+      <div class="inline"><button class="btn" data-act="sync-now">Sync now</button><button class="btn" data-act="leave-household">Stop syncing on this device</button></div>`;
   }
 
   view.innerHTML = `
@@ -882,12 +888,23 @@ document.addEventListener('click', async (e) => {
         }
         return;
       case 'save-config':
-        Sync.saveConfig(document.getElementById('fbcfg').value);
+        Sync.saveConfig(document.getElementById('sburl').value, document.getElementById('sbkey').value);
         return location.reload();
       case 'clear-config':
-        if (confirm('Disconnect Firebase on this device?')) { Sync.clearConfig(); location.reload(); }
+        if (confirm('Disconnect Supabase on this device?')) { Sync.clearConfig(); location.reload(); }
         return;
-      case 'sign-in': return await Sync.signIn();
+      case 'send-code':
+        el.disabled = true;
+        await Sync.sendCode(document.getElementById('email').value);
+        return toast('Check your email for the code');
+      case 'verify-code':
+        el.disabled = true;
+        await Sync.verifyCode(document.getElementById('otp').value);
+        return toast('Signed in');
+      case 'cancel-code': return Sync.cancelCode();
+      case 'sync-now':
+        await Sync.refresh();
+        return toast(Sync.status.pending ? 'Still offline — will retry' : 'Up to date');
       case 'sign-out': return await Sync.signOut();
       case 'create-household':
         el.disabled = true;
@@ -934,7 +951,7 @@ function render() {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'edit' && a.dataset.route === 'add')));
   const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
-  document.getElementById('sync-dot').className = Sync.status.householdId ? 'on' : Sync.status.configured ? 'pending' : '';
+  document.getElementById('sync-dot').className = Sync.status.householdId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (r.name === 'add') renderAdd();
   else if (r.name === 'edit') renderAdd(r.id);
   else if (r.name === 'activity') renderActivity();

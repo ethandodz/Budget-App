@@ -1,6 +1,6 @@
 // Offline support: serve from the network when possible, fall back to cache.
 // Bump VERSION when you change app files so phones pick up the update.
-const VERSION = 'budget-v2';
+const VERSION = 'budget-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const ASSETS = [
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
+  './vendor/supabase.js',
 ];
 
 self.addEventListener('install', (e) => {

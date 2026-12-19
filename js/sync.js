@@ -1,117 +1,167 @@
-// Optional shared sync through Firebase (free tier is plenty for a household).
-// Without a Firebase config the app simply keeps data on this device.
+// Optional shared sync through Supabase (free tier is plenty for a household).
+// Without a Supabase project the app simply keeps data on this device.
 //
-// Layout in Firestore:
-//   households/{code}            { members: [emails], createdBy, createdAt }
-//   households/{code}/records/{type}__{id}   { type, data }
+// Tables (see supabase/schema.sql):
+//   households (id, members text[])          who may see a household
+//   records    (household_id, id, type, data) one row per app record
+//
+// Every change is saved on the phone first, queued in an "outbox", and
+// uploaded as soon as there is a connection, so the app keeps working with
+// no signal. Changes from the other phone arrive through Supabase Realtime,
+// plus a full refresh whenever the app is reopened.
 import { TYPES } from './store.js';
 
-const FIREBASE_VERSION = '10.14.1';
-const CFG_KEY = 'budget-sync-config';
+const CFG_KEY = 'budget-supabase-config';
 const HH_KEY = 'budget-household';
+const OUTBOX_KEY = 'budget-outbox';
+const LIB_URL = new URL('../vendor/supabase.js', import.meta.url).href;
 
-export const status = { configured: false, ready: false, user: null, householdId: null, members: [], error: null };
+export const status = {
+  configured: false,
+  ready: false,
+  user: null,
+  householdId: null,
+  members: [],
+  error: null,
+  codeSentTo: null,
+  pending: 0,
+  live: false,
+};
 
-let fb = null;
+let sb = null;
 let store = null;
 let onChange = () => {};
-let unsub = null;
+let channel = null;
+let remote = new Map(); // row id -> { type, data }
+let applyTimer = null;
+let flushing = false;
+let clientFactory = null;
 
 const changed = () => onChange();
+const ls = () => globalThis.localStorage;
+
+// for tests: supply a fake createClient
+export function _setClientFactory(f) {
+  clientFactory = f;
+}
+
+/* ---------- config ---------- */
 
 export function getConfig() {
   try {
-    return JSON.parse(localStorage.getItem(CFG_KEY));
+    return JSON.parse(ls().getItem(CFG_KEY));
   } catch {
     return null;
   }
 }
 
-// Accepts the JSON or the `const firebaseConfig = {...}` snippet from the
-// Firebase console.
-export function parseConfig(text) {
-  const m = String(text).match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('Paste the firebaseConfig object from the Firebase console.');
-  const json = m[0]
-    .replace(/\/\/.*$/gm, '')
-    .replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')
-    .replace(/'/g, '"')
-    .replace(/,\s*}/g, '}');
-  let cfg;
-  try {
-    cfg = JSON.parse(json);
-  } catch {
-    throw new Error("That doesn't look like a Firebase config.");
+export function saveConfig(url, key) {
+  const u = String(url || '').trim().replace(/\/+$/, '');
+  const k = String(key || '').trim();
+  if (!/^https:\/\/[^/\s]+$/.test(u)) throw new Error('The Project URL looks like https://abcdefgh.supabase.co');
+  if (k.length < 20) throw new Error('Paste the publishable (or "anon public") key from Project Settings → API Keys.');
+  if (/^sb_secret_/.test(k) || /service_role/.test(atobSafe(k.split('.')[1]))) {
+    throw new Error('That is the secret / service_role key — never put it in an app. Use the publishable (anon) key.');
   }
-  if (!cfg.apiKey || !cfg.projectId || !cfg.authDomain) throw new Error('The config needs apiKey, authDomain and projectId.');
-  return cfg;
+  ls().setItem(CFG_KEY, JSON.stringify({ url: u, key: k }));
 }
 
-export function saveConfig(text) {
-  localStorage.setItem(CFG_KEY, JSON.stringify(parseConfig(text)));
+function atobSafe(s) {
+  try {
+    return atob((s || '').replace(/-/g, '+').replace(/_/g, '/'));
+  } catch {
+    return '';
+  }
 }
 
 export function clearConfig() {
-  localStorage.removeItem(CFG_KEY);
-  localStorage.removeItem(HH_KEY);
+  ls().removeItem(CFG_KEY);
+  ls().removeItem(HH_KEY);
+  ls().removeItem(OUTBOX_KEY);
 }
 
-async function loadFirebase() {
-  if (fb) return fb;
-  const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
-  const [app, auth, fs] = await Promise.all(
-    ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map((f) => import(base + f)),
-  );
-  fb = { app, auth, fs };
-  return fb;
+async function loadLibrary() {
+  if (clientFactory) return clientFactory;
+  if (!globalThis.supabase?.createClient) {
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = LIB_URL;
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('could not load the Supabase library'));
+      document.head.appendChild(s);
+    });
+  }
+  return globalThis.supabase.createClient;
 }
+
+/* ---------- start-up & sign-in ---------- */
 
 export async function init(_store, _onChange) {
   store = _store;
   onChange = _onChange;
   const cfg = getConfig();
   status.configured = !!cfg;
+  status.pending = Object.keys(outbox()).length;
   if (!cfg) return;
   try {
-    const { app, auth, fs } = await loadFirebase();
-    const a = app.initializeApp(cfg);
-    fb.authInst = auth.getAuth(a);
-    try {
-      fb.db = fs.initializeFirestore(a, { localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }) });
-    } catch {
-      fb.db = fs.getFirestore(a);
-    }
-    await auth.getRedirectResult(fb.authInst).catch(() => {});
-    auth.onAuthStateChanged(fb.authInst, (user) => {
-      status.user = user ? { email: (user.email || '').toLowerCase(), name: user.displayName } : null;
-      status.ready = true;
-      if (user) connectHousehold();
-      else disconnect();
-      changed();
-    });
+    const createClient = await loadLibrary();
+    sb = createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+    sb.auth.onAuthStateChange((_event, session) => setUser(session?.user));
+    const { data } = await sb.auth.getSession();
+    status.ready = true;
+    setUser(data?.session?.user);
+    changed();
   } catch (e) {
     status.error = `Sync could not start: ${e.message}`;
     changed();
   }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh());
+  }
 }
 
-export async function signIn() {
-  const { auth } = fb;
-  const provider = new auth.GoogleAuthProvider();
-  try {
-    await auth.signInWithPopup(fb.authInst, provider);
-  } catch (e) {
-    if (/popup|operation-not-supported/.test(e.code || '')) await auth.signInWithRedirect(fb.authInst, provider);
-    else throw e;
-  }
+function setUser(user) {
+  const email = user?.email ? user.email.toLowerCase() : null;
+  if (email === (status.user?.email ?? null)) return;
+  status.user = email ? { email } : null;
+  if (email) connect();
+  else disconnect();
+  changed();
+}
+
+// Emails a one-time code (and a sign-in link) to `email`.
+export async function sendCode(email) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(e)) throw new Error('Enter a valid email address.');
+  const redirect = typeof location !== 'undefined' ? location.href.split('#')[0] : undefined;
+  const { error } = await sb.auth.signInWithOtp({ email: e, options: { shouldCreateUser: true, emailRedirectTo: redirect } });
+  if (error) throw new Error(error.message);
+  status.codeSentTo = e;
+  changed();
+}
+
+export async function verifyCode(code) {
+  const token = String(code || '').replace(/\s+/g, '');
+  if (!token) throw new Error('Enter the code from the email.');
+  const { error } = await sb.auth.verifyOtp({ email: status.codeSentTo, token, type: 'email' });
+  if (error) throw new Error(error.message);
+  status.codeSentTo = null;
+}
+
+export function cancelCode() {
+  status.codeSentTo = null;
+  changed();
 }
 
 export async function signOut() {
   disconnect();
-  await fb.auth.signOut(fb.authInst);
+  await sb.auth.signOut();
+  status.user = null;
+  changed();
 }
 
-const recRef = (hid, type, id) => fb.fs.doc(fb.db, 'households', hid, 'records', `${type}__${id}`);
+/* ---------- households ---------- */
 
 function makeCode() {
   const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -119,104 +169,215 @@ function makeCode() {
   return Array.from(bytes, (b) => chars[b % chars.length]).join('');
 }
 
+const rowId = (type, id) => `${type}__${id}`;
+const toRow = (hid, type, rec) => ({ household_id: hid, id: rowId(type, rec.id), type, data: rec, updated_at: new Date().toISOString() });
+
+function check({ error }) {
+  if (error) throw new Error(error.message);
+}
+
 // Creates a household and uploads everything on this device into it.
 export async function createHousehold() {
-  const { fs } = fb;
   const id = makeCode();
-  await fs.setDoc(fs.doc(fb.db, 'households', id), { members: [status.user.email], createdBy: status.user.email, createdAt: Date.now() });
-  const recs = [...store.records()];
-  for (let i = 0; i < recs.length; i += 400) {
-    const batch = fs.writeBatch(fb.db);
-    for (const [type, rec] of recs.slice(i, i + 400)) batch.set(recRef(id, type, rec.id), { type, data: rec });
-    await batch.commit();
-  }
-  localStorage.setItem(HH_KEY, id);
-  connectHousehold();
+  check(await sb.from('households').insert({ id, members: [status.user.email], created_by: status.user.email }));
+  const rows = [...store.records()].map(([type, rec]) => toRow(id, type, rec));
+  for (let i = 0; i < rows.length; i += 500) check(await sb.from('records').upsert(rows.slice(i, i + 500)));
+  ls().setItem(HH_KEY, id);
+  ls().removeItem(OUTBOX_KEY);
+  connect();
 }
 
 // Joins an existing household. Its data replaces what is on this device.
 export async function joinHousehold(code) {
-  const { fs } = fb;
-  const id = code.trim().toUpperCase().replace(/\s+/g, '');
-  try {
-    const snap = await fs.getDoc(fs.doc(fb.db, 'households', id));
-    if (!snap.exists()) throw Object.assign(new Error(), { code: 'permission-denied' });
-  } catch (e) {
-    if (e.code === 'permission-denied') {
-      throw new Error(`Couldn't open household ${id}. Check the code, and make sure your partner added ${status.user.email} under Settings → Sync.`);
-    }
-    throw e;
+  const id = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+  const res = await sb.from('households').select('id').eq('id', id).maybeSingle();
+  check(res);
+  if (!res.data) {
+    throw new Error(`Couldn't open household ${id}. Check the code, and make sure your partner added ${status.user.email} under Setup → Sync.`);
   }
-  localStorage.setItem(HH_KEY, id);
-  connectHousehold();
+  ls().setItem(HH_KEY, id);
+  ls().removeItem(OUTBOX_KEY);
+  connect();
 }
 
 export function leaveHousehold() {
-  localStorage.removeItem(HH_KEY);
+  ls().removeItem(HH_KEY);
   disconnect();
   status.householdId = null;
   changed();
 }
 
-export async function addMember(email) {
-  const e = email.trim().toLowerCase();
-  if (!/^\S+@\S+\.\S+$/.test(e)) throw new Error('Enter a valid email address.');
-  await fb.fs.updateDoc(fb.fs.doc(fb.db, 'households', status.householdId), { members: fb.fs.arrayUnion(e) });
-}
-
-export async function removeMember(email) {
-  await fb.fs.updateDoc(fb.fs.doc(fb.db, 'households', status.householdId), { members: fb.fs.arrayRemove(email) });
-}
-
-function report(e) {
-  status.error = `Sync error: ${e.message}`;
+async function setMembers(list) {
+  const res = await sb.from('households').update({ members: list }).eq('id', status.householdId).select('members').maybeSingle();
+  check(res);
+  if (res.data) status.members = res.data.members;
   changed();
 }
 
-function disconnect() {
-  unsub?.();
-  unsub = null;
-  if (store) store.backend = null;
-  status.members = [];
+export async function addMember(email) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(e)) throw new Error('Enter a valid email address.');
+  if (!status.members.includes(e)) await setMembers([...status.members, e]);
 }
 
-function connectHousehold() {
+export async function removeMember(email) {
+  await setMembers(status.members.filter((m) => m !== email));
+}
+
+/* ---------- outbox: local changes waiting to upload ---------- */
+
+function outbox() {
+  try {
+    return JSON.parse(ls().getItem(OUTBOX_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOutbox(box) {
+  ls().setItem(OUTBOX_KEY, JSON.stringify(box));
+  status.pending = Object.keys(box).length;
+}
+
+function enqueue(entry) {
+  const box = outbox();
+  box[rowId(entry.type, entry.id)] = { ...entry, hid: status.householdId, at: Date.now() };
+  saveOutbox(box);
+  flush();
+}
+
+export async function flush() {
+  const hid = status.householdId;
+  if (flushing || !hid || !sb) return;
+  flushing = true;
+  try {
+    for (const [rid, entry] of Object.entries(outbox())) {
+      if (entry.hid !== hid) {
+        const box = outbox();
+        delete box[rid];
+        saveOutbox(box);
+        continue;
+      }
+      const res =
+        entry.op === 'put'
+          ? await sb.from('records').upsert(toRow(hid, entry.type, entry.data))
+          : await sb.from('records').delete().eq('household_id', hid).eq('id', rid);
+      if (res.error) throw new Error(res.error.message);
+      const box = outbox();
+      if (box[rid]?.at === entry.at) {
+        delete box[rid]; // unless it changed again meanwhile
+        saveOutbox(box);
+      }
+      if (entry.op === 'put') remote.set(rid, { type: entry.type, data: entry.data });
+      else remote.delete(rid);
+    }
+    if (status.error?.startsWith('Offline')) status.error = null;
+  } catch (e) {
+    status.error = `Offline — ${status.pending} change${status.pending === 1 ? '' : 's'} will upload when you're back online.`;
+    console.warn('sync flush failed', e);
+  } finally {
+    flushing = false;
+    changed();
+  }
+}
+
+/* ---------- pulling the shared data ---------- */
+
+async function fetchAll() {
+  const hid = status.householdId;
+  if (!hid) return;
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const res = await sb.from('records').select('id,type,data').eq('household_id', hid).order('id').range(from, from + 999);
+    if (res.error) throw new Error(res.error.message);
+    rows.push(...res.data);
+    if (res.data.length < 1000) break;
+  }
+  if (hid !== status.householdId) return;
+  remote = new Map(rows.map((r) => [r.id, { type: r.type, data: r.data }]));
+  const hh = await sb.from('households').select('members').eq('id', hid).maybeSingle();
+  if (hh.data) status.members = hh.data.members;
+  apply(true);
+}
+
+export async function refresh() {
+  if (!status.householdId || !sb) return;
+  await flush();
+  try {
+    await fetchAll();
+  } catch (e) {
+    console.warn('sync refresh failed', e);
+  }
+}
+
+// Rebuild app state from the shared rows, with unsent local changes on top.
+function apply(now = false) {
+  clearTimeout(applyTimer);
+  if (!now) {
+    applyTimer = setTimeout(() => apply(true), 60);
+    return;
+  }
+  const box = outbox();
+  const merged = new Map(remote);
+  for (const [rid, e] of Object.entries(box)) {
+    if (e.hid !== status.householdId) continue;
+    if (e.op === 'put') merged.set(rid, { type: e.type, data: e.data });
+    else merged.delete(rid);
+  }
+  const st = { settings: {} };
+  for (const t of TYPES) st[t] = [];
+  for (const { type, data } of merged.values()) {
+    if (type === 'settings') st.settings = data;
+    else (st[type] ||= []).push(data);
+  }
+  store.replaceAll(st, 'remote');
+}
+
+function disconnect() {
+  if (channel && sb) sb.removeChannel(channel);
+  channel = null;
+  status.live = false;
+  if (store) store.backend = null;
+  status.members = [];
+  remote = new Map();
+}
+
+function connect() {
   disconnect();
-  const hid = localStorage.getItem(HH_KEY);
+  const hid = ls().getItem(HH_KEY);
   status.householdId = hid;
   status.error = null;
-  if (!hid || !status.user) return changed();
-  const { fs } = fb;
+  if (!hid || !status.user || !sb) return changed();
 
-  const u1 = fs.onSnapshot(
-    fs.doc(fb.db, 'households', hid),
-    (s) => {
-      status.members = s.data()?.members || [];
-      changed();
-    },
-    report,
-  );
-
-  const u2 = fs.onSnapshot(
-    fs.collection(fb.db, 'households', hid, 'records'),
-    (snap) => {
-      if (snap.metadata.fromCache && snap.empty) return; // wait for the server
-      const st = { settings: {} };
-      for (const t of TYPES) st[t] = [];
-      snap.forEach((d) => {
-        const { type, data } = d.data();
-        if (type === 'settings') st.settings = data;
-        else (st[type] ||= []).push(data);
-      });
-      store.replaceAll(st, 'remote');
-    },
-    report,
-  );
-
-  unsub = () => { u1(); u2(); };
   store.backend = {
-    put: (type, rec) => fs.setDoc(recRef(hid, type, rec.id), { type, data: rec }).catch(report),
-    remove: (type, id) => fs.deleteDoc(recRef(hid, type, id)).catch(report),
+    put: (type, rec) => enqueue({ op: 'put', type, id: rec.id, data: rec }),
+    remove: (type, id) => enqueue({ op: 'del', type, id }),
   };
+
+  const onRow = (row) => {
+    if (!row || row.household_id !== hid) return;
+    remote.set(row.id, { type: row.type, data: row.data });
+    apply();
+  };
+  channel = sb
+    .channel(`household-${hid}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'records', filter: `household_id=eq.${hid}` }, (p) => onRow(p.new))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'records', filter: `household_id=eq.${hid}` }, (p) => onRow(p.new))
+    // Supabase can't filter DELETE events; the key tells us which household
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'records' }, (p) => {
+      if (p.old?.household_id !== hid) return;
+      remote.delete(p.old.id);
+      apply();
+    })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'households', filter: `id=eq.${hid}` }, (p) => {
+      status.members = p.new?.members || [];
+      changed();
+    })
+    .subscribe((s) => {
+      status.live = s === 'SUBSCRIBED';
+      if (s === 'SUBSCRIBED') refresh();
+      changed();
+    });
+  refresh();
   changed();
 }
