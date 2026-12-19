@@ -5,5 +5,5 @@
 // NEVER put the secret / service_role key here.
 //
 // Leave them empty to type the URL and key into Setup on each phone instead.
-export const SUPABASE_URL = '';
-export const SUPABASE_KEY = '';
+export const SUPABASE_URL = 'https://mcscqpevgmrwtgpokfnr.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_TE_CJ4IVDU20gnxTSf9BHQ_ktedacfd';
