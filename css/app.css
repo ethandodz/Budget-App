@@ -496,3 +496,30 @@ body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 .fab { bottom: calc(20px + env(safe-area-inset-bottom)); }
 .row .chev { color: var(--muted); font-size: 20px; }
 .card h2 .link { float: right; font-size: 14px; font-weight: 600; }
+
+/* Home v30: big picture box, category list, menu */
+.bp .hero-amt { font-size: 46px; margin: 2px 0 12px; }
+.pillrow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pill { background: rgb(255 255 255 / 15%); border: 0; color: #fff; border-radius: 12px; padding: 8px 6px; text-align: center; font: inherit; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+button.pill { cursor: pointer; }
+.pill b { font-size: 17px; white-space: nowrap; }
+.pill span { font-size: 11.5px; opacity: .85; line-height: 1.2; }
+.pill.bad b { color: #fecaca; }
+.cl { gap: 10px; align-items: center; }
+.cl .bar { margin: 6px 0 0; height: 6px; }
+.cl-top { display: flex; gap: 6px; align-items: center; }
+.cl-tag { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, currentColor 14%, transparent); }
+.cl-tag.warn { color: var(--warn); }
+.cl .amt { font-size: 14px; white-space: nowrap; text-align: right; min-width: 70px; }
+.cl-add { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--accent); font-size: 18px; line-height: 1; cursor: pointer; flex: none; }
+.menu { padding: 4px 14px; }
+.mrow { border-bottom: 1px solid var(--line); }
+.mrow:last-child { border-bottom: 0; }
+.mrow > summary, .msum { display: flex; align-items: center; gap: 12px; padding: 12px 0; list-style: none; cursor: pointer; color: inherit; text-decoration: none; }
+.mrow > summary::-webkit-details-marker { display: none; }
+.mrow .ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 18px; flex: none; }
+.mrow .sub { font-size: 13px; color: var(--muted); }
+.mrow .chev { transition: transform .15s; }
+.mrow[open] .chev { transform: rotate(90deg); }
+.mbody { padding: 0 0 12px; }
+@media (prefers-color-scheme: dark) { .mrow .ic { background: var(--line) !important; } }

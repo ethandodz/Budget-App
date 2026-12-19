@@ -200,10 +200,15 @@ checking.
 ## One page
 
 There's no tab bar: everything starts from Home. ⚙️ in the top corner opens
-Setup, and ‹ goes back from any other page. From Home:
-- the **+** button adds spending;
-- **Cards** lists each card's bill and current cycle (tap for the Cards page);
-- **Checking balance** is one line (lowest point and where it ends) that opens
-  for the full list; a warning shows at the top of Home if it'll run low;
-- the links at the bottom open the **Weekly meeting**, the **Calendar** and
-  **All activity**; tapping a category tile shows its purchases.
+Setup, and ‹ goes back from any other page. Home has three parts:
+- **The green box:** what's left to spend, and three squares: how much of the
+  category budget is spent, how much is on track to go to savings (tap for what
+  that means), and how much you're up or down since the start (tap for the graph).
+- **Categories:** one line each with a bar and what's left (or how much over).
+  Tap a line for its purchases, or its **+** to add spending to it.
+- **A menu:** Bills and Checking open in place; Cards, Weekly meeting (with the
+  calendar) and Activity open their own pages.
+
+Warnings (checking running low, bills past due, a period to wrap up) show
+under the green box only when there's something to do. The round **+** adds
+spending.

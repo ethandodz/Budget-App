@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v29'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v30'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -190,8 +190,9 @@ function renderHome() {
   const fixedTotal = byDue ? sum(ov.bills.filter((b) => !b.card), (b) => b.amount) + cardTotal : ov.billsTotal;
   const toPay = ov.bills.filter((b) => !b.card && !b.paid).length + (byDue ? ov.cards.filter((c) => !c.paid).length : 0);
   const nextDue = [...ov.bills.filter((b) => !b.card && !b.paid && b.due).map((b) => ({ d: b.due, n: b.bill.name })), ...(byDue ? ov.cards.filter((c) => !c.paid).map((c) => ({ d: c.due, n: c.acct.name })) : [])].sort((a, b) => a.d.localeCompare(b.d))[0];
-  const fixed = fixedRows.length || S().bills.length
-    ? fold('fixed', `<span class="grow nowrap">Fixed payments</span><small>${money(fixedTotal)}${toPay ? ` · ${toPay} to pay${nextDue ? `, next ${esc(nextDue.n)} ${esc(D.short(nextDue.d))}` : ''}` : ' · all paid ✓'}</small>`, `
+  const fixedSub = `${money(fixedTotal)}${toPay ? ` · ${toPay} to pay${nextDue ? `, next ${esc(nextDue.n)} ${esc(D.short(nextDue.d))}` : ''}` : ' · all paid ✓'}`;
+  const fixedBody = fixedRows.length || S().bills.length
+    ? (`
         <a class="see-all" href="#/bills">See all ${S().bills.length} fixed payments · edit ›</a>
         ${cardRows.length ? '<p class="hint">A card bill is everything on that card last cycle: your logged purchases plus automatic charges (💳). Those are already counted in your categories, so the card bill isn\'t counted twice.</p>' : ''}
         <ul class="rows">${fixedRows.map((r) => r.html).join('')}</ul>`)
@@ -199,11 +200,9 @@ function renderHome() {
 
   view.innerHTML = `
     ${periodNav()}
-    ${isCur ? `<div class="today-line">Today is <b>${esc(D.weekday(D.today()))}</b> · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left in ${esc(monthWord)}</div>` : ''}
-    ${preStart && key === first ? `<div class="today-line">Your budget starts <b>${esc(D.short(B.trendStart(S())))}</b>, in ${startsIn} day${startsIn === 1 ? '' : 's'}. Here's ${esc(D.periodLabel(first, sd()))}.</div>` : ''}
     ${isPast ? wrapCard(key) : ''}
     ${isCur && D.shiftPeriod(key, -1) >= first ? wrapBanner(key) : ''}
-    ${heroCard(key, ov, { isCur, isPast, daysLeft, np, tp })}
+    ${bigPicture(key, ov, { isCur, isPast, preStart: preStart && key === first })}
     ${(() => {
       if (isPast) return '';
       const tl = B.checkingTimeline(S(), key);
@@ -211,13 +210,8 @@ function renderHome() {
     })()}
     ${setup}
     ${pastDue}
-    ${howDoing(pace, { isCur, isPast })}
-    ${categoryTiles(ov, pace, { isCur, byDue })}
-    ${!isPast ? inOutCard(key) : ''}
-    ${fixed}
-    ${cardsCard()}
-    ${isCur ? recentActivity() : ''}
-    ${moreCard(isCur || (preStart && key === first))}
+    ${categoryList(ov, pace)}
+    ${homeMenu(key, { fixedSub, fixedBody, isPast })}
   `;
   view.querySelectorAll('details[data-fold]').forEach((d) => d.addEventListener('toggle', () => (ui.folds[d.dataset.fold] = d.open)));
 }
@@ -230,6 +224,75 @@ function fold(id, summary, body, openByDefault = false) {
 }
 
 // "Left to spend" and, right under it, why.
+// The green box: what's left to spend, and the big picture in three squares
+function bigPicture(key, ov, { isCur, isPast, preStart }) {
+  const left = ov.leftToSpend;
+  const { start, end } = D.periodRange(key, sd());
+  const total = D.daysBetween(start, end) + 1;
+  const day = D.daysBetween(start, D.today()) + 1;
+  const label = isPast ? `Left at the end` : preStart ? `Left to spend · starts ${D.short(start)}` : isCur ? `Left to spend · day ${day} of ${total}` : `Left to spend · ${pName(key)}`;
+  // what goes to savings if the rest of the budget is spent as planned
+  const overs = sum(ov.cats.filter((c) => c.remaining < 0), (c) => c.remaining);
+  const save = isPast ? B.monthWrap(S(), key).leftOver : ov.unassigned + overs;
+  const f = B.cashFlow(S());
+  const sq = (big, small, act = '', cls = '') => `<${act ? 'button' : 'div'} class="pill ${cls}" ${act}><b>${big}</b><span>${small}</span></${act ? 'button' : 'div'}>`;
+  return `<section class="card hero bp">
+    <div class="hero-label">${esc(label)}</div>
+    <div class="hero-amt ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${dollars(Math.abs(left))}</div>
+    <div class="pillrow">
+      ${sq(dollars(Math.max(0, ov.catSpent)), `of ${dollars(ov.budgetTotal)} spent`)}
+      ${sq(save < 0 ? `−${dollars(-save)}` : dollars(save), isPast ? (save < 0 ? 'over' : 'left over') : save < 0 ? 'over plan' : 'on track to save', isPast ? '' : 'data-act="save-info"', save < 0 ? 'bad' : '')}
+      ${sq(signed0(f.total), `since ${esc(D.short(f.start))}`, 'data-act="go" data-href="#/trend"')}
+    </div>
+  </section>`;
+}
+const signed0 = (c) => (c > 0 ? `+${dollars(c)}` : c < 0 ? `−${dollars(-c)}` : '$0');
+
+// Categories: name, a bar and what's left. Tap for its purchases, + to add.
+function categoryList(ov, pace) {
+  const cats = pace.cats.filter((c) => c.available || c.spent);
+  if (!cats.length) return '';
+  const rows = cats.map((c) => {
+    const pct = c.available > 0 ? Math.min(100, Math.round((c.spent / c.available) * 100)) : c.spent ? 100 : 0;
+    const over = c.remaining < 0;
+    const tag = over ? '<span class="cl-tag neg">over</span>' : c.status === 'fast' ? '<span class="cl-tag warn">going fast</span>' : '';
+    return `<li class="row cl tap" data-act="cat-activity" data-id="${c.cat.id}">
+      <div class="grow"><div class="cl-top"><b>${esc(c.cat.name)}</b>${tag}</div><div class="bar"><span style="width:${pct}%;background:${over ? `var(--neg)` : esc(c.cat.color || `var(--accent)`)}"></span></div></div>
+      <div class="amt ${over ? 'neg' : ''}">${over ? `${dollars(-c.remaining)} over` : `${dollars(c.remaining)} left`}</div>
+      <button class="cl-add" data-act="go" data-href="#/add/c:${encodeURIComponent(c.cat.id)}" aria-label="Add to ${esc(c.cat.name)}">+</button>
+    </li>`;
+  });
+  return `<section class="card"><ul class="rows">${rows.join('')}</ul></section>`;
+}
+
+// Everything else, one row each: Bills and Checking open in place, the rest open a page
+function homeMenu(key, { fixedSub, fixedBody, isPast }) {
+  const mfold = (id, icon, bg, title, sub, body, open = false) => {
+    const isOpen = ui.folds[id] ?? open;
+    return `<details class="mrow" data-fold="${id}" ${isOpen ? 'open' : ''}><summary><span class="ic" style="background:${bg}">${icon}</span><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div><span class="chev">›</span></summary><div class="mbody">${body}</div></details>`;
+  };
+  const link = (href, icon, bg, title, sub) => `<div class="mrow"><a class="msum" href="${href}"><span class="ic" style="background:${bg}">${icon}</span><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div><span class="chev">›</span></a></div>`;
+  const parts = [];
+  if (fixedBody) parts.push(mfold('fixed', '🧾', '#fee2e2', 'Bills', fixedSub, fixedBody));
+  if (!isPast) {
+    const ck = inOutCard(key, true);
+    if (ck) parts.push(mfold('checking', '🏦', '#e0f2fe', 'Checking', ck.sub, ck.body, ck.open));
+  }
+  const t = D.today();
+  const credit = S().accounts.filter((a) => a.type === 'credit');
+  if (credit.length) {
+    const due = credit
+      .map((a) => ({ a, st: B.cardInfo(S(), a, t).last }))
+      .filter((x) => x.st && !x.st.paid && x.st.amount > 0)
+      .sort((x, y) => x.st.due.localeCompare(y.st.due))[0];
+    parts.push(link('#/cards', '💳', '#ede9fe', 'Cards', due ? `${esc(due.a.name)} ${dollars(due.st.amount)} ${due.st.due < t ? `<b class="warn">was due ${esc(D.short(due.st.due))} · paid?</b>` : `due ${esc(D.short(due.st.due))}`}` : `${credit.length} card${credit.length === 1 ? '' : 's'} · no bill due`));
+  }
+  parts.push(link('#/calendar/meeting', '🗓️', '#dcfce7', 'Weekly meeting', 'So far, what\'s coming, savings · calendar'));
+  const last = [...S().transactions.filter((x) => !x.billOcc), ...S().deposits.map((d) => ({ ...d, deposit: true }))].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))[0];
+  parts.push(link('#/activity', '📋', '#f1f5f9', 'Activity', last ? `${esc(last.createdBy || last.who || 'Someone')} added ${money(last.amount)}${last.deposit ? ' income' : last.billId ? ` · ${esc(store.get('bills', last.billId)?.name || 'bill')}` : ` · ${esc(catName(last.categoryId))}`}${last.updatedAt || last.createdAt ? ` · ${esc(ago(last.updatedAt || last.createdAt))}` : ''}` : 'Every purchase, payment and paycheck'));
+  return `<section class="card menu">${parts.join('')}</section>`;
+}
+
 function heroCard(key, ov, { isCur, isPast, daysLeft, np, tp }) {
   const spent = ov.catSpent;
   const left = ov.leftToSpend;
@@ -1356,9 +1419,9 @@ function markPastPaid() {
 }
 
 // Everything coming in and going out of checking in a future month.
-function inOutCard(key) {
+function inOutCard(key, parts = false) {
   const t = B.checkingTimeline(S(), key);
-  if (!t.rows.length && !t.open) return '';
+  if (!t.rows.length && !t.open) return parts ? null : '';
   const today = D.today();
   const { start } = D.periodRange(key, sd());
   const bal = (c) => `${c < 0 ? '−' : ''}${money(Math.abs(c))}`;
@@ -1390,7 +1453,7 @@ function inOutCard(key) {
   const minLine = `<button class="link min-line" data-act="min-checking">${t.min ? `Always keep at least ${money(t.min)} in checking · change` : 'Set a minimum to always keep in checking'}</button>`;
   const lowTxt = t.low.date ? `lowest ${bal(t.low.balance)} ${esc(D.short(t.low.date))}` : '';
   const summary = `<span class="grow">Checking balance</span><small>${t.short ? `<b class="${t.negative ? 'neg' : 'warn'}">⚠️ ${lowTxt}</b>` : needStart ? '<b class="warn">enter your balance</b>' : lowTxt}${lowTxt ? ' · ' : ''}ends ${bal(t.end)}</small>`;
-  return fold('checking', summary, `<div id="inout">
+  const body = `<div id="inout">
     ${needStart ? `<p class="hint">Enter what's in checking on ${esc(D.short(start))}, before that day's paycheck, so these balances are real.</p>` : ''}
     ${alert}
     ${minLine}
@@ -1408,7 +1471,9 @@ function inOutCard(key) {
     </div>
     <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
     <p class="hint">The right-hand number is what's left in checking after each line. It counts paychecks, bills, card bills, purchases you log on your debit card and transfers to savings. Card bills still adding up grow as you use the card.</p>
-  </div>`, needStart);
+  </div>`;
+  if (parts) return { sub: `${t.short ? `<b class="${t.negative ? 'neg' : 'warn'}">⚠️ ${lowTxt}</b>` : needStart ? '<b class="warn">enter your balance</b>' : lowTxt}${lowTxt ? ' · ' : ''}ends ${bal(t.end)}`, body, open: needStart };
+  return fold('checking', summary, body, needStart);
 }
 
 // Credit cards at a glance; tap for the Cards page
@@ -2277,6 +2342,7 @@ document.addEventListener('click', async (e) => {
       case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount), el.dataset.date);
       case 'start-balance': return editStartBalance();
       case 'go': return go(el.dataset.href);
+      case 'save-info': return toast('What goes to savings at the end if you spend the rest of your budget as planned — more if you spend less.', 5000);
       case 'min-checking': return editMinChecking();
       case 'scroll-inout': {
         e.preventDefault();
