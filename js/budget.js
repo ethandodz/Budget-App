@@ -583,3 +583,35 @@ export function cashFlow(state, todayStr = D.today(), start = trendStart(state))
 
   return { start, today: todayStr, total, days, events, projection, projectedEnd: projection.length ? projection[projection.length - 1].total : total, end, markers, months: monthList };
 }
+
+/* ---------- Splitting a typed-in card balance into categories ----------
+ * When you type in a statement balance that's bigger than what you logged
+ * (purchases from before you started), you can say roughly which
+ * categories it was. Each part is saved as one card purchase dated on the
+ * statement's closing day ({ lumpOf: statement id }), so it uses up that
+ * category's budget and the "not itemized" gap shrinks by the same amount.
+ * The card bill stays exactly the balance you typed. */
+export function statementGap(state, acct, close) {
+  const st = statementInfo(state, acct, close);
+  const id = stmtId(acct.id, close);
+  const lumps = state.transactions.filter((t) => t.lumpOf === id);
+  const lumped = sum(lumps, (t) => t.amount);
+  const base = st.tracked - lumped; // what you logged yourself
+  return { st, id, lumps, lumped, gap: st.balance === null ? 0 : Math.max(0, st.balance - base) };
+}
+
+// Split `total` across categories in proportion to their monthly budgets
+// (whole cents, adds up exactly).
+export function splitByBudget(state, total) {
+  const cats = state.categories.filter((c) => (c.budget || 0) > 0);
+  const all = sum(cats, (c) => c.budget);
+  const out = {};
+  if (!all || total <= 0) return out;
+  let given = 0;
+  cats.forEach((c, i) => {
+    const share = i === cats.length - 1 ? total - given : Math.round((total * c.budget) / all);
+    given += share;
+    out[c.id] = share;
+  });
+  return out;
+}

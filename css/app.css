@@ -312,3 +312,10 @@ dialog { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior:
 .mtable thead th { color: var(--muted); font-weight: 500; font-size: 12px; }
 .mtable td.pos { color: var(--pos); }
 .mtable td.neg { color: var(--neg); }
+
+/* splitting a card balance into categories */
+.split-left { margin: 10px 0 6px; font-size: 14px; }
+.split-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); margin: 0; }
+.split-row .grow { flex: 1; min-width: 0; }
+.split-row small { color: var(--muted); }
+.split-row input { width: 110px; flex: none; text-align: right; margin: 0; }

@@ -154,9 +154,9 @@ function renderHome() {
     })
     .join('');
   const adjustRow = ov.cardAdjust
-    ? `<li class="cat-row" data-act="goto-cards"><div class="cat-top"><span class="dot" style="background:#94a3b8"></span>
+    ? `<li class="cat-row tap" data-act="split-cards"><div class="cat-top"><span class="dot" style="background:#94a3b8"></span>
         <span class="grow">Card balances not itemized</span><span class="amt ${ov.cardAdjust > 0 ? 'neg' : 'pos'}">${ov.cardAdjust > 0 ? '−' : '+'}${money(Math.abs(ov.cardAdjust))}</span></div>
-        <div class="sub">Statement balances you entered, minus the purchases logged here (often purchases from before you started using the app).${ov.cardFromUnplanned ? ` <b>${money(ov.cardFromUnplanned)}</b> of it is paid from your unplanned money${ov.cardAdjust > ov.cardFromUnplanned ? `; the other <b>${money(ov.cardAdjust - ov.cardFromUnplanned)}</b> comes out of what's left to spend` : ', so it doesn\'t reduce what\'s left to spend'}.` : ov.cardAdjust > 0 ? ' It comes out of what\'s left to spend.' : ''}</div></li>`
+        <div class="sub"><b>Tap to split it into categories.</b> Statement balances you entered, minus the purchases logged here (often purchases from before you started using the app).${ov.cardFromUnplanned ? ` <b>${money(ov.cardFromUnplanned)}</b> of it is paid from your unplanned money${ov.cardAdjust > ov.cardFromUnplanned ? `; the other <b>${money(ov.cardAdjust - ov.cardFromUnplanned)}</b> comes out of what's left to spend` : ', so it doesn\'t reduce what\'s left to spend'}.` : ov.cardAdjust > 0 ? ' It comes out of what\'s left to spend.' : ''}</div></li>`
     : '';
 
   // Fixed payments: bills + (in pay-when-due mode) the card bills due this month
@@ -507,6 +507,10 @@ function stmtBlock(st, label, t, isLast) {
       ${st.scheduled ? `<div class="sub">Includes ${money(st.scheduled)} of automatic charges (${st.charges.filter((c) => !c.override).map((c) => esc(c.bill.name)).join(', ')})</div>` : ''}
       <div class="sub ${late ? 'neg' : ''}">${st.paid ? 'Paid ✓' : `Due ${esc(D.short(st.due))}${late ? ' — past due?' : ` · in ${D.daysBetween(t, st.due)} days`}`}</div>
       <button class="link" data-act="edit-stmt" data-id="${st.acct.id}" data-close="${st.close}">${st.balance !== null ? 'Change statement balance' : 'Enter statement balance'}</button>
+      ${(() => {
+        const g = st.balance !== null ? B.statementGap(S(), st.acct, st.close) : null;
+        return g && g.gap > 0 ? ` · <button class="link" data-act="split-stmt" data-id="${st.acct.id}" data-close="${st.close}">${g.lumps.length ? `Split into categories (${money(g.lumped)} of ${money(g.gap)})` : 'Split into categories'}</button>` : '';
+      })()}
     </div>
     <button class="btn ${st.paid || !isLast ? '' : 'primary'}" data-act="toggle-stmt" data-id="${st.acct.id}" data-close="${st.close}">${st.paid ? 'Undo' : 'Mark paid'}</button>
   </div>`;
@@ -584,8 +588,83 @@ function editStatement(accountId, close) {
       const next = { ...(rec || { id, accountId, close }), balance: v.balance };
       if (next.balance === null) delete next.balance;
       store.put('statements', next);
+      if (B.statementGap(S(), acct, close).gap > 0) setTimeout(() => splitStatement(accountId, close), 50);
     },
   });
+}
+
+/* A typed-in balance bigger than what you logged: say roughly which
+ * categories it was, without entering every purchase. */
+function splitStatement(accountId, close, then) {
+  const acct = store.get('accounts', accountId);
+  if (!acct) return;
+  const g = B.statementGap(S(), acct, close);
+  const { st } = g;
+  const cats = S().categories.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+  const have = new Map(g.lumps.map((t) => [t.categoryId, t.amount]));
+  const month = D.periodLabel(B.txPeriod(S(), { accountId, date: st.close }), sd());
+  dlg.innerHTML = `<form class="dform split" novalidate>
+    <h2>What was on the ${esc(acct.name)} bill?</h2>
+    <p class="hint">The balance you entered is <b>${money(st.balance)}</b>, and <b>${money(g.gap)}</b> of it isn't logged as purchases. Roughly how much was each category? It counts toward ${esc(month)}'s budget. You don't have to be exact, and anything you leave out stays as "not itemized".</p>
+    <div class="split-left">Left to assign: <b id="split-left"></b></div>
+    ${cats
+      .map((c) => `<label class="split-row"><span class="dot" style="background:${esc(c.color || '#888')}"></span><span class="grow">${esc(c.name)}<small>${c.budget ? ` · ${money(c.budget)}/mo` : ''}</small></span>
+        <input name="c_${esc(c.id)}" inputmode="decimal" placeholder="0.00" value="${have.has(c.id) ? esc(centsToInput(have.get(c.id))) : ''}"></label>`)
+      .join('')}
+    <p class="neg form-err"></p>
+    <div class="actions">
+      <button type="button" class="btn" data-dlg="bybudget">Split by budget</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" data-dlg="cancel">${g.lumps.length ? 'Cancel' : 'Skip'}</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>`;
+  const form = dlg.querySelector('form');
+  const inputs = [...form.querySelectorAll('input[name^="c_"]')];
+  const total = () => sum(inputs, (i) => parseMoney(i.value) || 0);
+  const upd = () => {
+    const left = g.gap - total();
+    const el = form.querySelector('#split-left');
+    el.textContent = left < 0 ? `${money(-left)} too much` : money(left);
+    el.className = left < 0 ? 'neg' : left === 0 ? 'pos' : '';
+  };
+  form.addEventListener('input', upd);
+  upd();
+  form.querySelector('[data-dlg="bybudget"]').onclick = () => {
+    const parts = B.splitByBudget(S(), g.gap);
+    for (const i of inputs) i.value = parts[i.name.slice(2)] ? centsToInput(parts[i.name.slice(2)]) : '';
+    upd();
+  };
+  const close_ = () => { dlg.close(); flushRender(); };
+  form.querySelector('[data-dlg="cancel"]').onclick = close_;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (total() > g.gap) return void (form.querySelector('.form-err').textContent = `That's more than the ${money(g.gap)} that isn't logged.`);
+    const t = D.today();
+    const date = st.close < t ? st.close : t < st.start ? st.start : t; // inside the statement's dates
+    for (const i of inputs) {
+      const catId = i.name.slice(2);
+      const amount = parseMoney(i.value) || 0;
+      const lid = `lump_${g.id}_${catId}`;
+      if (amount > 0) store.put('transactions', { id: lid, lumpOf: g.id, categoryId: catId, amount, date, accountId, who: me(), note: `From the ${acct.name} statement (before the app)` });
+      else if (store.get('transactions', lid)) store.remove('transactions', lid);
+    }
+    close_();
+    toast('Card balance split into categories');
+    render();
+    if (then) setTimeout(then, 50);
+  };
+  dlg.showModal();
+}
+
+// Home's "not itemized" row: split each card balance in turn.
+function splitAllCards() {
+  const key = period();
+  const ov = B.overview(S(), key);
+  const todo = ov.cards.filter((c) => { const g = B.statementGap(S(), c.acct, c.close); return g.gap > g.lumped; });
+  const next = (i) => i < todo.length && splitStatement(todo[i].acct.id, todo[i].close, () => next(i + 1));
+  if (todo.length) next(0);
+  else go('#/cards');
 }
 
 function toggleStatement(accountId, close) {
@@ -1506,6 +1585,8 @@ document.addEventListener('click', async (e) => {
       case 'toggle-stmt': return toggleStatement(id, el.dataset.close);
       case 'edit-stmt': return editStatement(id, el.dataset.close);
       case 'goto-cards': return go('#/cards');
+      case 'split-cards': return splitAllCards();
+      case 'split-stmt': return splitStatement(id, el.dataset.close);
       case 'add-income': return editIncome();
       case 'edit-income': return editIncome(id);
       case 'add-bill': return editBill();

@@ -591,3 +591,29 @@ test('cash flow: projection to the end of the month', () => {
   assert.equal(B.cashFlow(s, '2026-12-19').days.length, 0);
 });
 const sum0 = (a) => a.reduce((x, y) => x + y, 0);
+
+test('splitting a typed-in card balance into categories uses up their budgets', () => {
+  const s = dueState({
+    categories: [
+      { id: 'g', name: 'Groceries', budget: 60000, startPeriod: '2026-10' },
+      { id: 'd', name: 'Dining', budget: 20000, startPeriod: '2026-10' },
+    ],
+    transactions: [{ id: '1', date: '2026-12-01', amount: 10000, categoryId: 'g', accountId: 'visa' }],
+    statements: [{ id: 'visa_2026-12-10', accountId: 'visa', close: '2026-12-10', balance: 90000 }],
+  });
+  const acct = s.accounts.find((a) => a.id === 'visa');
+  const g0 = B.statementGap(s, acct, '2026-12-10');
+  assert.equal(g0.gap, 80000);
+  const parts = B.splitByBudget(s, g0.gap);
+  assert.deepEqual(parts, { g: 60000, d: 20000 });
+  // save the parts the way the app does
+  for (const [cat, amount] of Object.entries(parts)) {
+    s.transactions.push({ id: `lump_${g0.id}_${cat}`, lumpOf: g0.id, categoryId: cat, amount, date: '2026-12-10', accountId: 'visa' });
+  }
+  const ov = B.overview(s, '2027-01');
+  assert.equal(ov.cardAdjust, 0); // nothing unexplained any more
+  assert.equal(ov.cards[0].amount, 90000); // bill unchanged
+  assert.deepEqual(ov.cats.map((c) => [c.cat.id, c.spent]), [['d', 20000], ['g', 70000]]);
+  assert.equal(B.statementGap(s, acct, '2026-12-10').gap, 80000); // gap is measured against what you logged yourself
+  assert.equal(B.statementGap(s, acct, '2026-12-10').lumped, 80000);
+});
