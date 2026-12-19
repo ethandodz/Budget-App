@@ -13,6 +13,7 @@ const ui = {
   period: null, // null = current budget month
   filter: { cat: '', acct: '', who: '' },
   pendingRender: false,
+  folds: {}, // which fold-open cards are open on Home
 };
 
 /* ---------- small helpers ---------- */
@@ -85,8 +86,9 @@ function renderHome() {
   const first = B.firstPeriod(S());
   const preStart = currentPeriod() < first;
   const startsIn = D.daysBetween(D.today(), B.trendStart(S()));
-  const longToday = D.parse(D.today()).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   const monthWord = sd() === 1 ? D.periodLabel(key, 1).split(' ')[0] : 'this budget month';
+  const isPast = key < currentPeriod();
+  const pace = B.categoryPace(S(), key);
 
   const setup = needsSetup
     ? `<section class="card setup">
@@ -131,40 +133,18 @@ function renderHome() {
         ${receivedLine}
         <a class="see-all" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
         ${up.length ? `<div class="sub flow">Still coming in <b class="pos">+${money(upIn)}</b> · going out <b>−${money(upOut)}</b></div>` : ''}
-        <ul class="rows">${up
-          .map(
-            (i) => `<li class="row ${i.kind === 'pay' ? 'payday tap' : ''}"${i.kind === 'pay' ? ` data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : ''}>
+        ${(() => {
+          const li = (i) => `<li class="row ${i.kind === 'pay' ? 'payday tap' : ''}"${i.kind === 'pay' ? ` data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : ''}>
               <div class="date-chip">${esc(D.short(i.date))}</div>
               <div class="grow"><div>${esc(i.label)}</div><div class="sub">${upSub(i)}</div></div>
               <div class="amt ${i.kind === 'pay' ? 'pos' : ''}">${i.kind === 'pay' ? money(i.amount, { sign: true }) : money(i.amount)}</div>
-            </li>`,
-          )
-          .join('')}</ul>
+            </li>`;
+          const rest = up.slice(5);
+          return `<ul class="rows">${up.slice(0, 5).map(li).join('')}</ul>${rest.length ? `<details class="more"><summary>Show ${rest.length} more</summary><ul class="rows">${rest.map(li).join('')}</ul></details>` : ''}`;
+        })()}
       </section>`
     : '';
 
-  const cats = ov.cats
-    .map((c) => {
-      const left = c.remaining;
-      const parts = [`${money(c.spent)} of ${money(c.available)}`];
-      if (c.carry) parts.push(`${money(c.budget)} + ${money(c.carry)} rolled over`);
-      if (byDue && c.fromCards) parts.push(`${money(c.fromCards)} on card bills`);
-      return `<li class="cat-row" data-act="cat-activity" data-id="${c.cat.id}">
-        <div class="cat-top">
-          <span class="dot" style="background:${esc(c.cat.color || '#888')}"></span>
-          <span class="grow">${esc(c.cat.name)}${c.cat.rollover ? ' <span class="pill" title="Unspent money rolls over">rollover</span>' : ''}</span>
-          <span class="amt ${left < 0 ? 'neg' : ''}">${left < 0 ? `${money(-left)} over` : `${money(left)} left`}</span>
-        </div>
-        ${bar(c.spent, c.available, c.cat.color)}
-        <div class="sub">${parts.join(' · ')}</div>
-      </li>`;
-    })
-    .join('');
-  const adjustRow = ov.cardAdjust
-    ? `<li class="cat-row tap" data-act="split-cards"><div class="cat-top"><span class="dot" style="background:#94a3b8"></span>
-        <span class="grow">Card balances not itemized</span><span class="amt ${ov.cardAdjust > 0 ? 'neg' : 'pos'}">${ov.cardAdjust > 0 ? '−' : '+'}${money(Math.abs(ov.cardAdjust))}</span></div>
-        <div class="sub"><b>Tap to split it into categories.</b> Statement balances you entered, minus the purchases logged here (often purchases from before you started using the app).${ov.cardFromUnplanned ? ` <b>${money(ov.cardFromUnplanned)}</b> of it is paid from your unplanned money${ov.cardAdjust > ov.cardFromUnplanned ? `; the other <b>${money(ov.cardAdjust - ov.cardFromUnplanned)}</b> comes out of what's left to spend` : ', so it doesn\'t reduce what\'s left to spend'}.` : ov.cardAdjust > 0 ? ' It comes out of what\'s left to spend.' : ''}</div></li>`
-    : '';
 
   // Fixed payments: bills + (in pay-when-due mode) the card bills due this month
   const billRows = ov.bills.map((b) => {
@@ -198,49 +178,134 @@ function renderHome() {
         };
       })
     : [];
+
   const fixedRows = [...ov.bills.map((b, i) => ({ due: b.due || '', html: billRows[i] })), ...cardRows].sort((a, b) => a.due.localeCompare(b.due));
   const cardTotal = sum(cardRows.length ? ov.cards : [], (c) => c.amount);
+  const fixedTotal = byDue ? sum(ov.bills.filter((b) => !b.card), (b) => b.amount) + cardTotal : ov.billsTotal;
+  const toPay = ov.bills.filter((b) => !b.card && !b.paid).length + (byDue ? ov.cards.filter((c) => !c.paid).length : 0);
+  const nextDue = [...ov.bills.filter((b) => !b.card && !b.paid && b.due).map((b) => ({ d: b.due, n: b.bill.name })), ...(byDue ? ov.cards.filter((c) => !c.paid).map((c) => ({ d: c.due, n: c.acct.name })) : [])].sort((a, b) => a.d.localeCompare(b.d))[0];
   const fixed = fixedRows.length || S().bills.length
-    ? `<section class="card">
-        <h2>Fixed payments <small>${money(byDue ? sum(ov.bills.filter((b) => !b.card), (b) => b.amount) + cardTotal : ov.billsTotal)} to pay this month</small></h2>
+    ? fold('fixed', `<span class="grow nowrap">Fixed payments</span><small>${money(fixedTotal)}${toPay ? ` · ${toPay} to pay${nextDue ? `, next ${esc(nextDue.n)} ${esc(D.short(nextDue.d))}` : ''}` : ' · all paid ✓'}</small>`, `
         <a class="see-all" href="#/bills">See all ${S().bills.length} fixed payments · edit ›</a>
-        ${cardRows.length ? '<p class="hint">A card bill is everything on that card last cycle: your logged purchases plus automatic charges (💳). Those are already counted above, so the card bill isn\'t counted twice. Tap a card bill to enter its real statement balance, or a 💳 charge to change this month\'s amount.</p>' : ''}
-        <ul class="rows">${fixedRows.map((r) => r.html).join('')}</ul>
-      </section>`
+        ${cardRows.length ? '<p class="hint">A card bill is everything on that card last cycle: your logged purchases plus automatic charges (💳). Those are already counted in your categories, so the card bill isn\'t counted twice.</p>' : ''}
+        <ul class="rows">${fixedRows.map((r) => r.html).join('')}</ul>`)
     : '';
 
-  const payCount = ov.pay.length;
   view.innerHTML = `
     ${periodNav()}
-    ${isCur ? `<div class="today-line">📅 Today is <b>${esc(longToday)}</b> · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left in ${esc(monthWord)}</div>` : ''}
-    ${preStart && key === first ? `<div class="today-line">📅 Today is <b>${esc(longToday)}</b> · your budget starts <b>${esc(D.short(B.trendStart(S())))}</b>, in ${startsIn} day${startsIn === 1 ? '' : 's'}. Here's ${esc(D.periodLabel(first, sd()))}.</div>` : ''}
-    ${!isCur && key < currentPeriod() ? wrapCard(key) : ''}
+    ${isCur ? `<div class="today-line">Today is <b>${esc(D.weekday(D.today()))}</b> · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left in ${esc(monthWord)}</div>` : ''}
+    ${preStart && key === first ? `<div class="today-line">Your budget starts <b>${esc(D.short(B.trendStart(S())))}</b>, in ${startsIn} day${startsIn === 1 ? '' : 's'}. Here's ${esc(D.periodLabel(first, sd()))}.</div>` : ''}
+    ${isPast ? wrapCard(key) : ''}
     ${isCur && D.shiftPeriod(key, -1) >= first ? wrapBanner(key) : ''}
-    <section class="card hero">
-      <div class="hero-label">Left to spend ${isCur ? 'this month' : key < currentPeriod() ? 'at the end of the month' : 'this month'}</div>
-      <div class="hero-amt ${ov.leftToSpend < 0 ? 'neg' : ''}">${money(ov.leftToSpend)}</div>
-      ${isCur && daysLeft > 0 ? `<div class="hero-sub">≈ ${money(Math.max(0, Math.floor(ov.leftToSpend / daysLeft)))}/day for ${daysLeft} more day${daysLeft === 1 ? '' : 's'}</div>` : ''}
-      ${isCur && np ? `<div class="hero-pay">💵 Next payday <b>${esc(D.weekday(np.date))}</b>${np.date === D.today() ? ' (today!)' : ` · in ${D.daysBetween(D.today(), np.date)} day${D.daysBetween(D.today(), np.date) === 1 ? '' : 's'}`} · +${money(np.amount)}</div>` : ''}
-      ${tp && tp.dueSoon.length ? `<div class="hero-sub">Still to pay before ${tp.payday && tp.payday.date <= tp.end ? 'payday' : 'the month ends'}: <b>${money(tp.dueSoonTotal)}</b> · ${soonNames(tp.dueSoon)}</div>` : ''}
-      <div class="stats">
-        <div><span>${payCount ? `${payCount} paycheck${payCount === 1 ? '' : 's'}` : 'Income'}</span><b>${money(ov.income)}</b></div>
-        <div><span>Bills</span><b>${money(ov.billsTotal)}</b></div>
-        <div><span>Budgeted</span><b>${money(ov.budgetTotal)}</b></div>
-        <div><span>${ov.unplanned < 0 ? 'Over-planned' : 'Unplanned'}</span><b class="${ov.unplanned < 0 ? 'neg' : ''}">${money(ov.unplanned)}</b></div>
-      </div>
-    </section>
+    ${heroCard(key, ov, { isCur, isPast, daysLeft, np, tp })}
     ${setup}
-    ${isCur || (preStart && key === first) ? trendTile() : ''}
-    ${isCur ? recentActivity() : ''}
     ${pastDue}
+    ${howDoing(pace, { isCur, isPast })}
+    ${categoryTiles(ov, pace, { isCur, byDue })}
     ${upcoming}
     ${!isCur && key > currentPeriod() ? inOutCard(key, ov) : ''}
-    <section class="card">
-      <h2>Spending <small>${money(ov.catSpent)} spent</small></h2>
-      <ul class="cats">${cats || '<li class="empty">No categories yet.</li>'}${adjustRow}</ul>
-    </section>
     ${fixed}
+    ${isCur || (preStart && key === first) ? trendTile() : ''}
+    ${isCur ? recentActivity() : ''}
   `;
+  view.querySelectorAll('details[data-fold]').forEach((d) => d.addEventListener('toggle', () => (ui.folds[d.dataset.fold] = d.open)));
+}
+
+// Card balance typed in but not split into categories
+function adjustRowHtml(ov) {
+  return `<li class="cat-row tap" data-act="split-cards"><div class="cat-top"><span class="dot" style="background:#94a3b8"></span>
+        <span class="grow">Card balances not itemized</span><span class="amt ${ov.cardAdjust > 0 ? 'neg' : 'pos'}">${ov.cardAdjust > 0 ? '−' : '+'}${money(Math.abs(ov.cardAdjust))}</span></div>
+        <div class="sub"><b>Tap to split it into categories.</b> Statement balances you entered, minus the purchases logged here (often purchases from before you started using the app).${ov.cardFromUnplanned ? ` <b>${money(ov.cardFromUnplanned)}</b> of it is paid from your unplanned money${ov.cardAdjust > ov.cardFromUnplanned ? `; the other <b>${money(ov.cardAdjust - ov.cardFromUnplanned)}</b> comes out of what's left to spend` : ', so it doesn\'t reduce what\'s left to spend'}.` : ov.cardAdjust > 0 ? ' It comes out of what\'s left to spend.' : ''}</div></li>`;
+}
+
+// A card that folds open: the summary line shows the gist.
+function fold(id, summary, body, openByDefault = false) {
+  const open = ui.folds[id] ?? openByDefault;
+  return `<details class="card fold" data-fold="${id}" ${open ? 'open' : ''}><summary>${summary}<span class="chev">›</span></summary>${body}</details>`;
+}
+
+// "Left to spend" and, right under it, why.
+function heroCard(key, ov, { isCur, isPast, daysLeft, np, tp }) {
+  const spent = ov.catSpent;
+  const left = ov.leftToSpend;
+  const parts = [
+    ['bills', 'Bills', ov.billsTotal],
+    ['spent', 'Spent', Math.max(0, spent)],
+    ['left', 'Left to spend', Math.max(0, left)],
+    ['free', 'Not planned', Math.max(0, ov.unplanned)],
+  ].filter((p) => p[2] > 0);
+  const whole = sum(parts, (p) => p[2]);
+  const bar = whole
+    ? `<div class="money-bar" role="img" aria-label="${esc(parts.map((p) => `${p[1]} ${money(p[2])}`).join(', '))}">${parts.map((p) => `<span class="mb-${p[0]}" style="flex:${p[2]}"></span>`).join('')}</div>
+       <div class="mb-legend">${parts.map((p) => `<span><i class="mb-${p[0]}"></i>${p[1]} <b>${money(p[2])}</b></span>`).join('')}</div>`
+    : '';
+  const pays = ov.pay.length;
+  const why = ov.income
+    ? `${pays ? `${pays} paycheck${pays === 1 ? '' : 's'}` : 'Income'}${ov.extra.length ? ' + extra income' : ''} bring <b>${money(ov.income)}</b>. Bills take ${money(ov.billsTotal)}, your spending budget is ${money(ov.budgetTotal)}, and you've spent ${money(spent)} of it${ov.cardAdjust > ov.cardFromUnplanned ? ' (counting card balances not split into categories)' : ''}.${ov.unplanned > 0 ? ` ${money(ov.unplanned)} isn't planned yet.` : ov.unplanned < 0 ? ` <b>You've planned ${money(-ov.unplanned)} more than comes in.</b>` : ''}`
+    : 'Add your paychecks in Setup to see where your money goes.';
+  const label = isPast ? `Left at the end of ${D.periodLabel(key, sd()).split(' ')[0]}` : `Left to spend${isCur ? ' this month' : ` in ${D.periodLabel(key, sd()).split(' ')[0]}`}`;
+  return `<section class="card hero">
+    <div class="hero-label">${esc(label)}</div>
+    <div class="hero-amt ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${money(Math.abs(left))}</div>
+    <div class="hero-sub">${[
+      isCur && daysLeft > 0 ? `≈ <b>${money(Math.max(0, Math.floor(left / daysLeft)))}</b> a day for ${daysLeft} day${daysLeft === 1 ? '' : 's'}` : '',
+      isCur && np ? `💵 Payday ${np.date === D.today() ? '<b>today!</b>' : `<b>${esc(D.weekday(np.date))}</b>`} +${money(np.amount)}` : '',
+    ].filter(Boolean).join(' · ')}</div>
+    ${bar}
+    <p class="hero-why">${why}${tp && tp.dueSoon.length ? ` Still to pay before ${tp.payday && tp.payday.date <= tp.end ? 'payday' : 'the month ends'}: <b>${money(tp.dueSoonTotal)}</b> (${soonNames(tp.dueSoon)}).` : ''}</p>
+  </section>`;
+}
+
+// Where you're doing well or badly, in plain words.
+function howDoing(pace, { isCur, isPast }) {
+  if (!pace.frac || !pace.cats.some((c) => c.available)) return '';
+  const row = (c, kind) => {
+    const text =
+      kind === 'over' ? `<b>${money(-c.remaining)} over</b> budget`
+      : kind === 'fast' ? `spending fast — <b>${money(c.ahead)}</b> ahead of pace`
+      : isPast ? `came in <b>${money(c.remaining)} under</b>`
+      : `doing well — <b>${money(-c.ahead)}</b> under pace`;
+    const icon = kind === 'over' ? '!' : kind === 'fast' ? '↗' : '✓';
+    return `<li class="how how-${kind}" data-act="cat-activity" data-id="${c.cat.id}"><span class="how-ic" aria-hidden="true">${icon}</span><span class="grow"><b>${esc(c.cat.name)}</b> ${text}</span><span class="chev">›</span></li>`;
+  };
+  const bad = [...pace.over.map((c) => row(c, 'over')), ...pace.fast.map((c) => row(c, 'fast'))];
+  const good = pace.good.map((c) => row(c, 'good'));
+  const list = [...bad.slice(0, 3), ...good.slice(0, Math.max(1, 4 - Math.min(bad.length, 3)))];
+  const day = Math.round(pace.frac * 100);
+  return `<section class="card">
+    <h2>How you're doing <small>${isCur ? `${day}% of the month gone` : 'whole month'}</small></h2>
+    ${list.length ? `<ul class="hows">${list.join('')}</ul>` : '<p class="hint">Everything is on track 👍</p>'}
+  </section>`;
+}
+
+// Categories as tiles: how much is left, with a "+" to add spending to it.
+function categoryTiles(ov, pace, { isCur, byDue }) {
+  if (!ov.cats.length) return `<section class="card"><h2>Spending</h2><p class="empty">No categories yet. <a class="link" href="#/settings">Add some in Setup</a></p></section>`;
+  const tiles = pace.cats
+    .slice()
+    .sort((a, b) => (b.status === 'over') - (a.status === 'over') || b.available - a.available)
+    .map((c) => {
+      const pct = c.available > 0 ? Math.min(100, (c.spent / c.available) * 100) : c.spent > 0 ? 100 : 0;
+      const tick = isCur && c.available > 0 && pace.frac > 0 && pace.frac < 1 ? `<i class="tick" style="left:${(pace.frac * 100).toFixed(1)}%" title="Where you'd be today"></i>` : '';
+      return `<div class="tile ${c.status}">
+        <button class="tile-main" data-act="cat-activity" data-id="${c.cat.id}">
+          <span class="tile-name"><i class="dot" style="background:${esc(c.cat.color || '#888')}"></i>${esc(c.cat.name)}</span>
+          <span class="tile-left ${c.remaining < 0 ? 'neg' : ''}">${c.remaining < 0 ? `${money(-c.remaining)} over` : `${money(c.remaining)} left`}</span>
+          <span class="tile-bar"><i style="width:${pct.toFixed(1)}%;background:${c.remaining < 0 ? 'var(--neg)' : esc(c.cat.color || 'var(--accent)')}"></i>${tick}</span>
+          <span class="tile-sub">${money(c.spent)} of ${money(c.available)}${c.carry ? ' · incl. rollover' : ''}</span>
+        </button>
+        <a class="tile-add" href="#/add/c:${encodeURIComponent(c.cat.id)}" aria-label="Add spending to ${esc(c.cat.name)}">+</a>
+      </div>`;
+    });
+  const shown = tiles.slice(0, 6).join('');
+  const rest = tiles.slice(6);
+  return `<section class="card">
+    <h2>Spending <small>${money(ov.catSpent)} of ${money(ov.budgetTotal)} spent</small></h2>
+    <div class="tiles">${shown}</div>
+    ${rest.length ? `<details class="more"><summary>Show ${rest.length} more categor${rest.length === 1 ? 'y' : 'ies'}</summary><div class="tiles">${rest.join('')}</div></details>` : ''}
+    ${ov.cardAdjust ? `<ul class="cats">${adjustRowHtml(ov)}</ul>` : ''}
+    ${isCur ? '<p class="hint tiles-key"><i class="tick-key"></i> where you\'d be if you spent evenly through the month</p>' : ''}
+  </section>`;
 }
 
 function ago(ms) {
@@ -259,7 +324,7 @@ function recentActivity() {
   const items = [...S().transactions, ...S().deposits.map((d) => ({ ...d, deposit: true }))]
     .filter((t) => (t.updatedAt || t.createdAt || 0) > since)
     .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
-    .slice(0, 5);
+    .slice(0, 3);
   if (!items.length) return '';
   const rows = items.map((t) => {
     const edited = t.updatedBy && t.updatedAt - (t.createdAt || 0) > 60000;
@@ -295,7 +360,7 @@ function landing(accountId, date) {
   return { key, hint: key === currentPeriod() ? '' : `Counts toward <b>${label}</b>.` };
 }
 
-function renderAdd(id) {
+function renderAdd(id, presetCat = null) {
   const tx = id ? store.get('transactions', id) : null;
   if (id && !tx) return go('#/activity');
   if (tx?.billOcc) {
@@ -304,10 +369,16 @@ function renderAdd(id) {
   }
   const bill = tx?.billId ? store.get('bills', tx.billId) : null;
   const lastAcct = localStorage.getItem('budget-last-acct');
-  const v = tx || { date: D.today(), accountId: S().accounts.some((a) => a.id === lastAcct) ? lastAcct : S().accounts[0]?.id, who: me() };
+  const v = tx || { date: D.today(), accountId: S().accounts.some((a) => a.id === lastAcct) ? lastAcct : S().accounts[0]?.id, who: me(), categoryId: presetCat };
   const refund = tx && tx.amount < 0;
   const land = landing(v.accountId, v.date);
-  const cats = B.categorySummaries(S(), land.key);
+  // most-used categories first (last 60 days), so the usual one is right there
+  const since = D.addDaysIso(D.today(), -60);
+  const uses = new Map();
+  for (const t of S().transactions) if (t.categoryId && t.date >= since) uses.set(t.categoryId, (uses.get(t.categoryId) || 0) + 1);
+  const cats = B.categorySummaries(S(), land.key).sort((a, b) => (uses.get(b.cat.id) || 0) - (uses.get(a.cat.id) || 0));
+  const isToday = v.date === D.today();
+  const moreSummary = [isToday ? 'Today' : D.short(v.date), members().length > 1 ? v.who : '', v.note ? `“${v.note}”` : ''].filter(Boolean).join(' · ');
 
   view.innerHTML = `
     ${tx ? '' : addSwitch('spending')}
@@ -328,13 +399,15 @@ function renderAdd(id) {
             .join('')}
         </fieldset>`
       }
-      <div class="grid2">
-        <label>Paid with
-          <select name="accountId">${S().accounts.map((a) => `<option value="${a.id}" ${v.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="" ${!v.accountId ? 'selected' : ''}>Other / cash</option></select>
-        </label>
-        <label>Date <input type="date" name="date" value="${esc(v.date)}" required></label>
-      </div>
+      <fieldset class="paywith"><legend>Paid with</legend>
+        ${[...S().accounts.map((a) => [a.id, a.name, a.type === 'credit' ? '💳' : '🏦']), ['', 'Cash / other', '💵']]
+          .map(([id, name, ic]) => `<label><input type="radio" name="accountId" value="${esc(id)}" ${(v.accountId || '') === id ? 'checked' : ''}><span>${ic} ${esc(name)}</span></label>`)
+          .join('')}
+      </fieldset>
       ${bill ? '' : `<p class="hint land-hint" id="landhint">${land.hint}</p>`}
+      <details class="more-opts" ${tx && (!isToday || v.note || refund) ? 'open' : ''}>
+      <summary>Date, who, note <span class="sub" id="moresum">${esc(moreSummary)}</span></summary>
+      <label>Date <input type="date" name="date" value="${esc(v.date)}" required></label>
       ${
         members().length > 1
           ? `<fieldset class="seg"><legend>Who</legend>${members()
@@ -344,7 +417,8 @@ function renderAdd(id) {
       }
       <label>Note <input name="note" placeholder="Where / what (optional)" value="${esc(v.note || '')}"></label>
       ${bill ? '' : `<label class="checkbox"><input type="checkbox" name="refund" ${refund ? 'checked' : ''}> This is a refund / return</label>`}
-      <div class="actions">
+      </details>
+      <div class="actions sticky-save">
         ${tx ? '<button type="button" class="btn danger" data-act="delete-tx">Delete</button>' : ''}
         <span class="grow"></span>
         <button type="button" class="btn" data-act="back">Cancel</button>
@@ -364,8 +438,17 @@ function renderAdd(id) {
       if (el) { el.textContent = money(c.remaining); el.classList.toggle('neg', c.remaining < 0); }
     }
   };
-  form.accountId.addEventListener('change', refreshLanding);
-  form.date.addEventListener('change', refreshLanding);
+  const refreshMore = () => {
+    const d = form.date.value;
+    const who = form.querySelector('[name=who]:checked')?.value;
+    const note = form.note.value.trim();
+    document.getElementById('moresum').textContent = [d === D.today() ? 'Today' : d ? D.short(d) : '', members().length > 1 ? who : '', note ? `“${note}”` : ''].filter(Boolean).join(' · ');
+  };
+  form.addEventListener('change', (e) => {
+    if (e.target.name === 'accountId' || e.target.name === 'date') refreshLanding();
+    refreshMore();
+  });
+  form.note.addEventListener('input', refreshMore);
   form.onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(form);
@@ -1781,7 +1864,7 @@ function render() {
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
-  if (r.name === 'add') (r.id === 'income' ? renderIncome() : renderAdd());
+  if (r.name === 'add') (r.id === 'income' ? renderIncome() : renderAdd(null, r.id?.startsWith('c:') ? decodeURIComponent(r.id.slice(2)) : null));
   else if (r.name === 'edit') renderAdd(r.id);
   else if (r.name === 'activity') renderActivity();
   else if (r.name === 'cards') renderCards();

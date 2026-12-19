@@ -644,3 +644,30 @@ test('budget start: rollover from the start month; January in & out', () => {
   ]);
   assert.equal(io.net, 750000 - 205500);
 });
+
+test('category pace: over, spending fast, doing well', () => {
+  const s = base({
+    categories: [
+      { id: 'g', name: 'Groceries', budget: 80000, startPeriod: '2026-10' },
+      { id: 'd', name: 'Dining', budget: 20000, startPeriod: '2026-10' },
+      { id: 'f', name: 'Fun', budget: 30000, startPeriod: '2026-10' },
+      { id: 'x', name: 'Gas', budget: 10000, startPeriod: '2026-10' },
+    ],
+    transactions: [
+      { id: '1', categoryId: 'g', amount: 10000, date: '2027-01-05' }, // 100 of 800 by the 15th: well under
+      { id: '2', categoryId: 'd', amount: 25000, date: '2027-01-05' }, // over budget
+      { id: '3', categoryId: 'f', amount: 25000, date: '2027-01-05' }, // 250 of 300 by mid-month: fast
+      { id: '4', categoryId: 'x', amount: 5000, date: '2027-01-05' }, // half by half-way: ok
+    ],
+  });
+  const p = B.categoryPace(s, '2027-01', '2027-01-15');
+  assert.ok(Math.abs(p.frac - 15 / 31) < 1e-9);
+  assert.deepEqual([p.over.map((c) => c.cat.id), p.fast.map((c) => c.cat.id), p.good.map((c) => c.cat.id)], [['d'], ['f'], ['g']]);
+  assert.equal(p.cats.find((c) => c.cat.id === 'x').status, 'ok');
+  // a finished month: only over / ok (no pace)
+  const done = B.categoryPace(s, '2027-01', '2027-02-10');
+  assert.deepEqual(done.fast, []);
+  assert.deepEqual(done.over.map((c) => c.cat.id), ['d']);
+  // future month: nothing spent, no judgement
+  assert.deepEqual(B.categoryPace(s, '2027-03', '2027-01-15').good, []);
+});

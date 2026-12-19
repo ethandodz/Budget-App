@@ -644,3 +644,30 @@ export function splitByBudget(state, total) {
   });
   return out;
 }
+
+/* ---------- How each category is doing ----------
+ * "pace" compares spending with how far through the month you are: with
+ * 40% of the month gone, spending 40% of a category's money is on track.
+ * status: over (past its budget), fast (well ahead of pace), good (well
+ * under pace), ok. Past months use the whole month; future months have no
+ * pace yet. */
+export function categoryPace(state, key, todayStr = D.today()) {
+  const { start, end } = D.periodRange(key, startDay(state));
+  const total = D.daysBetween(start, end) + 1;
+  const frac = todayStr < start ? 0 : todayStr > end ? 1 : (D.daysBetween(start, todayStr) + 1) / total;
+  const cats = categorySummaries(state, key).map((c) => {
+    const expected = Math.round(c.available * frac);
+    const slack = Math.max(1000, Math.round(c.available * 0.1)); // $10 or 10% either way is "on track"
+    const ahead = c.spent - expected; // > 0: spending faster than the month
+    const status = c.remaining < 0 ? 'over' : frac > 0 && frac < 1 && ahead > slack ? 'fast' : frac > 0 && c.available > 0 && -ahead > slack ? 'good' : 'ok';
+    return { ...c, expected, ahead, status };
+  });
+  const by = (s) => cats.filter((c) => c.status === s);
+  return {
+    frac,
+    cats,
+    over: by('over').sort((a, b) => a.remaining - b.remaining),
+    fast: by('fast').sort((a, b) => b.ahead - a.ahead),
+    good: by('good').sort((a, b) => a.ahead - b.ahead),
+  };
+}
