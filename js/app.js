@@ -18,7 +18,12 @@ const ui = {
 
 /* ---------- small helpers ---------- */
 const S = () => store.state;
-const sd = () => S().settings.monthStartDay || 1;
+const sd = () => B.periodSpec(S());
+// 4-week pay periods instead of months?
+const payMode = () => typeof sd() === 'object';
+const pu = () => (payMode() ? 'period' : 'month');
+// A budget period's name for sentences: "January", or the pay period's dates
+const pName = (key) => (payMode() ? D.periodLabel(key, sd()) : D.periodLabel(key, sd()).split(' ')[0]);
 const currentPeriod = () => D.periodKeyFor(D.today(), sd());
 // The month Home opens on: this month, or the budget's first month if it hasn't started yet.
 const homePeriod = () => (currentPeriod() < B.firstPeriod(S()) ? B.firstPeriod(S()) : currentPeriod());
@@ -54,16 +59,16 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v24'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v25'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
   const atHome = key === homePeriod();
   const atFirst = key <= B.firstPeriod(S());
   return `<div class="period-nav">
-    <button class="icon-btn" data-act="period" data-n="-1" aria-label="Previous month" ${atFirst ? 'disabled' : ''}>‹</button>
+    <button class="icon-btn" data-act="period" data-n="-1" aria-label="Previous ${pu()}" ${atFirst ? 'disabled' : ''}>‹</button>
     <div class="period-label">${esc(D.periodLabel(key, sd()))}${atHome ? '' : ' <button class="link" data-act="period" data-n="0">today</button>'}</div>
-    <button class="icon-btn" data-act="period" data-n="1" aria-label="Next month">›</button>
+    <button class="icon-btn" data-act="period" data-n="1" aria-label="Next ${pu()}">›</button>
   </div>`;
 }
 
@@ -87,7 +92,7 @@ function renderHome() {
   const first = B.firstPeriod(S());
   const preStart = currentPeriod() < first;
   const startsIn = D.daysBetween(D.today(), B.trendStart(S()));
-  const monthWord = sd() === 1 ? D.periodLabel(key, 1).split(' ')[0] : 'this budget month';
+  const monthWord = payMode() ? 'this pay period' : sd() === 1 ? D.periodLabel(key, 1).split(' ')[0] : 'this budget month';
   const isPast = key < currentPeriod();
   const pace = B.categoryPace(S(), key);
 
@@ -97,7 +102,7 @@ function renderHome() {
         <ol>
           <li class="${S().incomes.length ? 'done' : ''}">Add your paychecks and when you get paid</li>
           <li class="${S().bills.length ? 'done' : ''}">Add fixed bills (mortgage, car payment, insurance…)</li>
-          <li class="${S().categories.some((c) => c.budget) ? 'done' : ''}">Give each spending category a monthly amount</li>
+          <li class="${S().categories.some((c) => c.budget) ? 'done' : ''}">Give each spending category an amount per ${pu()}</li>
           <li class="${S().accounts.some((a) => a.type === 'credit') ? 'done' : ''}">Add your credit cards with statement &amp; due days</li>
         </ol>
         <a class="btn primary" href="#/settings">Go to Setup</a>
@@ -111,7 +116,7 @@ function renderHome() {
     i.kind === 'pay' ? (i.date === D.today() ? 'Payday — today!' : 'Payday') : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement balance') : i.estimate ? 'Bill — estimate' : 'Bill';
   const sf = isCur && !preStart ? B.soFar(S()) : null;
   const receivedLine = sf && sf.received.length
-    ? `<div class="sub flow">✓ Already received this month: <b class="pos">+${money(sf.receivedTotal)}</b> · ${sf.received.map((p) => `<button class="link" data-act="edit-paycheck" data-id="${p.income.id}" data-date="${p.date}">${esc(p.income.name)} ${esc(D.short(p.date))}${p.adjusted ? ' ✎' : ''}</button>`).join(', ')}</div>`
+    ? `<div class="sub flow">✓ Already received this ${pu()}: <b class="pos">+${money(sf.receivedTotal)}</b> · ${sf.received.map((p) => `<button class="link" data-act="edit-paycheck" data-id="${p.income.id}" data-date="${p.date}">${esc(p.income.name)} ${esc(D.short(p.date))}${p.adjusted ? ' ✎' : ''}</button>`).join(', ')}</div>`
     : '';
   const pastDue = sf && sf.pastDue.length
     ? `<section class="card">
@@ -238,7 +243,7 @@ function heroCard(key, ov, { isCur, isPast, daysLeft, np, tp }) {
   const why = ov.income
     ? `${pays ? `${pays} paycheck${pays === 1 ? '' : 's'}` : 'Income'}${ov.extra.length ? ' + extra income' : ''} bring <b>${money(ov.income)}</b>. Bills take ${money(ov.billsTotal)}${ov.cardAdjust > 0 ? ` (including ${money(ov.cardAdjust)} of card balances from before)` : ''}, your spending budget is ${money(ov.budgetTotal)}, and you've spent ${money(spent)} of it.${ov.unplanned > 0 ? ` ${money(ov.unplanned)} isn't planned yet.` : ov.unplanned < 0 ? ` <b>You've planned ${money(-ov.unplanned)} more than comes in.</b>` : ''}`
     : 'Add your paychecks in Setup to see where your money goes.';
-  const label = isPast ? `Left at the end of ${D.periodLabel(key, sd()).split(' ')[0]}` : `Left to spend${isCur ? ' this month' : ` in ${D.periodLabel(key, sd()).split(' ')[0]}`}`;
+  const label = isPast ? `Left at the end of ${pName(key)}` : `Left to spend${isCur ? ` this ${pu()}` : ` in ${pName(key)}`}`;
   return `<section class="card hero">
     <div class="hero-label">${esc(label)}</div>
     <div class="hero-amt ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${money(Math.abs(left))}</div>
@@ -247,7 +252,7 @@ function heroCard(key, ov, { isCur, isPast, daysLeft, np, tp }) {
       isCur && np ? `💵 Payday ${np.date === D.today() ? '<b>today!</b>' : `<b>${esc(D.weekday(np.date))}</b>`} +${money(np.amount)}` : '',
     ].filter(Boolean).join(' · ')}</div>
     ${bar}
-    <p class="hero-why">${why}${tp && tp.dueSoon.length ? ` Still to pay before ${tp.payday && tp.payday.date <= tp.end ? 'payday' : 'the month ends'}: <b>${money(tp.dueSoonTotal)}</b> (${soonNames(tp.dueSoon)}).` : ''}</p>
+    <p class="hero-why">${why}${tp && tp.dueSoon.length ? ` Still to pay before ${tp.payday && tp.payday.date <= tp.end ? 'payday' : `the ${pu()} ends`}: <b>${money(tp.dueSoonTotal)}</b> (${soonNames(tp.dueSoon)}).` : ''}</p>
   </section>`;
 }
 
@@ -268,7 +273,7 @@ function howDoing(pace, { isCur, isPast }) {
   const list = [...bad.slice(0, 3), ...good.slice(0, Math.max(1, 4 - Math.min(bad.length, 3)))];
   const day = Math.round(pace.frac * 100);
   return `<section class="card">
-    <h2>How you're doing <small>${isCur ? `${day}% of the month gone` : 'whole month'}</small></h2>
+    <h2>How you're doing <small>${isCur ? `${day}% of the ${pu()} gone` : `whole ${pu()}`}</small></h2>
     ${list.length ? `<ul class="hows">${list.join('')}</ul>` : '<p class="hint">Everything is on track 👍</p>'}
   </section>`;
 }
@@ -298,7 +303,7 @@ function categoryTiles(ov, pace, { isCur, byDue }) {
     <h2>Spending <small>${money(ov.catSpent)} of ${money(ov.budgetTotal)} spent</small></h2>
     <div class="tiles">${shown}</div>
     ${rest.length ? `<details class="more"><summary>Show ${rest.length} more categor${rest.length === 1 ? 'y' : 'ies'}</summary><div class="tiles">${rest.join('')}</div></details>` : ''}
-    ${isCur ? '<p class="hint tiles-key"><i class="tick-key"></i> where you\'d be if you spent evenly through the month</p>' : ''}
+    ${isCur ? `<p class="hint tiles-key"><i class="tick-key"></i> where you'd be if you spent evenly through the ${pu()}</p>` : ''}
   </section>`;
 }
 
@@ -517,7 +522,7 @@ function renderActivity() {
     </div>
     <section class="card">
       <h2>${list.length} transaction${list.length === 1 ? '' : 's'} <small>${money(sum(list.filter((t) => !t.deposit), (t) => t.amount))} spent${deps.length ? ` · +${money(sum(list.filter((t) => t.deposit), (t) => t.amount))} in` : ''}</small></h2>
-      ${byDue && S().accounts.some((a) => a.type === 'credit') ? '<p class="hint">Credit card purchases are listed in the month their card bill is due.</p>' : ''}
+      ${byDue && S().accounts.some((a) => a.type === 'credit') ? `<p class="hint">Credit card purchases are listed in the ${pu()} their card bill is due.</p>` : ''}
       ${
         list.length
           ? [...groups]
@@ -559,7 +564,7 @@ function renderBills() {
     const card = B.billCard(S(), b);
     if (card) (byCard.get(card) || byCard.set(card, []).get(card)).push(b);
   }
-  const cur = currentPeriod();
+  const cur = homePeriod();
   // Recent average, counting everything up to and including this month.
   const est = (b) => B.billEstimate(S(), b, B.billCard(S(), b) ? D.shiftPeriod(D.today().slice(0, 7), 1) : D.shiftPeriod(cur, 1));
   const varies = (b) => (b.varies ? ' · <b>amount varies</b>, average of recent months' : '');
@@ -576,7 +581,7 @@ function renderBills() {
     return `${billWhen(b)} · ${n}× in ${esc(D.periodLabel(cur, sd()))} = <b>${money(perMonth(b))}</b> · tick each off on Home`;
   };
   const bankHtml = bank.length
-    ? `<section class="card"><h2>Paid from the bank <small>${money(sum(bank, perMonth))} this month</small></h2>
+    ? `<section class="card"><h2>Paid from the bank <small>${money(sum(bank, perMonth))} this ${pu()}</small></h2>
         <ul class="rows">${bank.map((b) => row(b, bankSub(b))).join('')}</ul></section>`
     : '';
   const cardHtml = [...byCard]
@@ -632,7 +637,7 @@ function renderCards() {
   const t = D.today();
   const credit = S().accounts.filter((a) => a.type === 'credit');
   const other = S().accounts.filter((a) => a.type !== 'credit');
-  const key = currentPeriod();
+  const key = homePeriod();
   const periodOf = B.makePeriodOf(S());
   const byDue = B.cardMode(S()) === 'due';
 
@@ -649,7 +654,7 @@ function renderCards() {
     .join('');
 
   const otherHtml = other.length
-    ? `<section class="card"><h2>Other accounts <small>this budget month</small></h2><ul class="rows">${other
+    ? `<section class="card"><h2>Other accounts <small>this budget ${pu()}</small></h2><ul class="rows">${other
         .map(
           (a) => `<li class="row tap" data-act="edit-account" data-id="${a.id}"><div class="grow"><div>${esc(a.name)}</div><div class="sub">${a.type === 'cash' ? 'Cash' : 'Debit / checking'}</div></div>
           <div class="amt">${money(sum(S().transactions.filter((x) => x.accountId === a.id && periodOf(x) === key), (x) => x.amount))}</div></li>`,
@@ -660,8 +665,8 @@ function renderCards() {
   view.innerHTML = `
     <p class="intro">${
       byDue
-        ? 'Card purchases count toward the budget month their <b>bill is due</b>, so each bill is already planned for when it arrives.'
-        : 'Your budget counts card purchases in the month you <b>buy</b>. This page shows what each bill will be.'
+        ? `Card purchases count toward the budget ${pu()} their <b>bill is due</b>, so each bill is already planned for when it arrives.`
+        : `Your budget counts card purchases in the ${pu()} you <b>buy</b>. This page shows what each bill will be.`
     } If a statement doesn't match what you logged (interest, fees, purchases from before you started), tap <b>Enter statement balance</b>.</p>
     ${creditHtml || '<section class="card"><p class="empty">No credit cards yet.</p></section>'}
     ${otherHtml}
@@ -802,7 +807,7 @@ function renderSettings() {
       return `<li class="row tap" data-act="edit-bill" data-id="${b.id}"><div class="grow"><div>${esc(b.name)}</div><div class="sub">${sub}${b.varies ? ' · amount varies' : ''}</div></div><div class="amt">${b.varies ? '≈ ' : ''}${billAmt(b)}</div></li>`;
     })
     .join('');
-  const cats = B.categorySummaries(s, currentPeriod())
+  const cats = B.categorySummaries(s, homePeriod())
     .map(
       ({ cat }) => `<li class="row tap" data-act="edit-category" data-id="${cat.id}"><span class="dot" style="background:${esc(cat.color || '#888')}"></span><div class="grow"><div>${esc(cat.name)}</div><div class="sub">${cat.rollover ? 'Unspent money rolls over' : 'Resets every month'}</div></div><div class="amt">${money(cat.budget)}</div></li>`,
     )
@@ -860,34 +865,42 @@ function renderSettings() {
         <select data-setting="me">${mySlot() === null ? '<option value="" selected>Choose…</option>' : ''}${S().settings.members.map((m, i) => `<option value="${i}" ${mySlot() === i ? 'selected' : ''}>${esc(m || `Person ${i + 1}`)}</option>`).join('')}</select>
       </label>
       <button class="link" data-act="ask-who">Change who's who</button>
-      <label>Budget month starts on day
-        <input type="number" min="1" max="28" data-setting="monthStartDay" value="${s.settings.monthStartDay || 1}">
-      </label>
-      <p class="hint">Use 1 for calendar months, or your payday (e.g. 15) to budget paycheck to paycheck.</p>
-      <label>Credit card purchases count toward
-        <select data-setting="cardTiming">
-          <option value="due" ${B.cardMode(s) === 'due' ? 'selected' : ''}>The month the card bill is due</option>
-          <option value="purchase" ${B.cardMode(s) === 'purchase' ? 'selected' : ''}>The month I buy</option>
+      <label>Budget period
+        <select data-setting="periodMode">
+          <option value="paycheck" ${payMode() ? 'selected' : ''}>Every 2 paychecks (4 weeks)</option>
+          <option value="month" ${payMode() ? '' : 'selected'}>Calendar month</option>
         </select>
       </label>
-      <p class="hint"><b>Bill is due</b>: what you put on a card this month becomes a fixed payment in the month you pay it, so you plan with money you've actually been paid. <b>I buy</b>: spending counts right away.</p>
+      ${payMode()
+        ? `<p class="hint">Each period is 4 weeks, starts on payday and has exactly 2 paychecks. Now: <b>${esc(D.periodLabel(homePeriod(), sd()))}</b>. <button class="link" data-act="period-anchor">Change the start payday</button></p>`
+        : `<label>Month starts on day
+        <input type="number" min="1" max="28" data-setting="monthStartDay" value="${s.settings.monthStartDay || 1}">
+      </label>
+      <p class="hint">Use 1 for calendar months. Paid every 2 weeks? Choose <b>Every 2 paychecks</b> above so every budget starts on payday.</p>`}
+      <label>Credit card purchases count toward
+        <select data-setting="cardTiming">
+          <option value="due" ${B.cardMode(s) === 'due' ? 'selected' : ''}>The ${pu()} the card bill is due</option>
+          <option value="purchase" ${B.cardMode(s) === 'purchase' ? 'selected' : ''}>The ${pu()} I buy</option>
+        </select>
+      </label>
+      <p class="hint"><b>Bill is due</b>: what you put on a card becomes a fixed payment in the ${pu()} you pay it, so you plan with money you've actually been paid. <b>I buy</b>: spending counts right away.</p>
     </section>
     <section class="card">
       <h2>Budget starts</h2>
-      <p class="hint">Months before this are ignored, and the money-over-time graph starts at $0 on this day.</p>
+      <p class="hint">Anything before this is ignored, and the money-over-time graph starts at $0 on this day.</p>
       <button class="btn wide" data-act="trend-start">${esc(D.parse(B.trendStart(S())).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }))} · change</button>
     </section>
     <section class="card plan">
       <h2>Plan for ${esc(D.periodLabel(homePeriod(), sd()))}</h2>
-      <div class="plan-row"><span>Paychecks this month (${totals.pay.length})</span><b>${money(totals.income)}</b></div>
+      <div class="plan-row"><span>Paychecks this ${pu()} (${totals.pay.length})</span><b>${money(totals.income)}</b></div>
       <div class="plan-row"><span>− Fixed bills</span><b>${money(totals.billsTotal)}</b></div>
       <div class="plan-row"><span>− Spending categories</span><b>${money(totals.budgetTotal)}</b></div>
       <div class="plan-row total"><span>= Not planned yet</span><b class="${totals.unassigned < 0 ? 'neg' : ''}">${money(totals.unassigned)}</b></div>
-      <p class="hint">Aim for $0 here: give every dollar a job — even if that job is a "Savings" category. Paid every two weeks? Two months a year have a third paycheck, which shows up here as extra.</p>
+      <p class="hint">Aim for $0 here: give every dollar a job — even if that job is a "Savings" category. ${payMode() ? 'Each pay period has exactly 2 paychecks.' : 'Paid every two weeks? Two months a year have a third paycheck, which shows up here as extra.'}</p>
     </section>
-    ${listSection('Paychecks', 'Each paycheck (take-home, after taxes) and how often it comes. The budget counts each check in the month it lands.', income, 'add-income', 'Add paycheck')}
+    ${listSection('Paychecks', 'Each paycheck (take-home, after taxes) and how often it comes. The budget counts each check in the ' + pu() + ' it lands.', income, 'add-income', 'Add paycheck')}
     ${listSection('Fixed payments <a class="link" href="#/bills">open full list ›</a>', 'Same-every-month payments: mortgage, car, insurance, phone, subscriptions. They are set aside before anything else. Ones you pay from the bank get ticked off on the Home screen; ones <b>charged automatically to a card</b> go on that card\'s statement by themselves.', bills, 'add-bill', 'Add fixed payment')}
-    ${listSection('Spending categories', 'Money you spend a little at a time. Turn on <b>rollover</b> for things that are lumpy (gifts, clothes, car repairs) so quiet months save up for big ones.', cats, 'add-category', 'Add category')}
+    ${listSection('Spending categories', 'Money you spend a little at a time. Turn on <b>rollover</b> for things that are lumpy (gifts, clothes, car repairs) so quiet ' + pu() + 's save up for big ones.', cats, 'add-category', 'Add category')}
     ${listSection('Cards & accounts', 'For credit cards, enter the day the statement closes and the day the payment is due — the Cards tab uses them to show each bill.', accts, 'add-account', 'Add card or account')}
     <section class="card"><h2>Sync between phones</h2>${sync}</section>
     <section class="card">
@@ -919,7 +932,7 @@ function billWhen(b, short = false) {
   return `Due on the ${ordinal(b.dueDay)}`;
 }
 const billAmt = (b) => (repeats(b) && b.frequency === 'payday' && b.percent ? `${b.percent}%` : money(b.amount));
-const billMonthTotal = (b, key = currentPeriod()) => sum(B.billStatus(S(), key).filter((x) => x.bill.id === b.id), (x) => x.amount);
+const billMonthTotal = (b, key = homePeriod()) => sum(B.billStatus(S(), key).filter((x) => x.bill.id === b.id), (x) => x.amount);
 
 function ordinal(n) {
   const s = ['th', 'st', 'nd', 'rd'];
@@ -1007,11 +1020,66 @@ function onSetting(el) {
     store.setSettings({ cardTiming: el.value });
     toast(el.value === 'due' ? 'Card purchases now count in the month the bill is due' : 'Card purchases now count in the month you buy');
   }
+  if (k === 'periodMode') {
+    const toPay = el.value === 'paycheck';
+    if (toPay !== payMode()) switchPeriods(toPay);
+  }
   if (k === 'monthStartDay') {
     const n = Math.min(28, Math.max(1, parseInt(el.value, 10) || 1));
     store.setSettings({ monthStartDay: n });
     ui.period = null;
   }
+}
+
+/* ---------- Months or 4-week pay periods ---------- */
+
+// The next payday (today or later) of an every-2-weeks paycheck, if there is one
+function nextPayday() {
+  const t = D.today();
+  for (const inc of S().incomes.filter((i) => i.frequency === 'biweekly' || i.frequency === 'weekly')) {
+    const [p] = B.paydaysBetween(inc, t, D.addDaysIso(t, 27));
+    if (p) return p.date;
+  }
+  return t;
+}
+
+function applyPeriodSwitch(toPay, anchor) {
+  const sw = B.periodSwitch(S(), toPay, anchor);
+  for (const [t, id] of sw.removes) store.remove(t, id);
+  for (const [t, r] of sw.puts) store.put(t, r);
+  store.setSettings(sw.settings);
+  ui.period = null;
+  ui.calMonth = null;
+}
+
+function switchPeriods(toPay, keepMode = false) {
+  if (!toPay) {
+    if (!confirm('Switch back to calendar months? Category amounts will be changed from per-period to monthly amounts (× 13 ÷ 12).')) return render();
+    applyPeriodSwitch(false);
+    toast('Budget now runs by calendar month');
+    return render();
+  }
+  const cats = S().categories.filter((c) => c.budget);
+  openForm({
+    title: keepMode ? 'Start payday' : 'Budget every 2 paychecks',
+    saveLabel: keepMode ? 'Save' : 'Switch',
+    values: { anchor: keepMode ? S().settings.periodAnchor : nextPayday() },
+    fields: [
+      {
+        name: 'anchor',
+        label: 'First period starts on payday',
+        type: 'date',
+        hint: `Each budget period is then 4 weeks from a payday, with exactly 2 paychecks.${keepMode ? '' : ` Category amounts change from monthly to per period (× 12 ÷ 13): ${cats.slice(0, 3).map((c) => `${esc(c.name)} ${money(c.budget)} → ${money(Math.round((c.budget * 12) / 13 / 100) * 100)}`).join(', ')}${cats.length > 3 ? '…' : ''}.`} The money-over-time graph will start on this day.`,
+      },
+    ],
+    onSave: (v) => {
+      if (!v.anchor) return 'Pick the payday the first period starts on.';
+      applyPeriodSwitch(true, v.anchor);
+      toast(keepMode ? 'Start payday changed' : 'Budget now runs every 2 paychecks');
+    },
+  });
+  // cancelling leaves the setting as it was
+  dlg.addEventListener('close', () => render(), { once: true });
 }
 
 /* ---------- Generic dialog form ---------- */
@@ -1287,7 +1355,7 @@ function inOutCard(key, ov) {
   const budget = ov.budgetTotal;
   // card bills are partly spending already counted in the categories (pay-when-due)
   return `<section class="card">
-    <h2>Money in &amp; out · ${esc(D.periodLabel(key, sd()).split(' ')[0])} <small>in ${money(io.in)} · out ${money(io.out)}</small></h2>
+    <h2>Money in &amp; out · ${esc(pName(key))} <small>in ${money(io.in)} · out ${money(io.out)}</small></h2>
     <ul class="rows">${io.items
       .map((i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''}" ${act(i)}>
         <div class="date-chip">${esc(D.short(i.date))}</div>
@@ -1301,7 +1369,7 @@ function inOutCard(key, ov) {
     </div>
     ${io.net < 0 ? `<button class="btn primary wide" data-act="cover-savings" data-key="${key}" data-amount="${-io.net}">Cover ${money(-io.net)} from savings</button>` : ''}
     <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
-    <p class="hint">That's what's left in checking for spending with your debit card and for savings. Card bills still adding up will grow as you use the card. ${B.cardMode(S()) === 'due' ? 'Purchases you make on a card this month mostly show up in next month\'s card bills.' : ''}</p>
+    <p class="hint">That's what's left in checking for spending with your debit card and for savings. Card bills still adding up will grow as you use the card. ${B.cardMode(S()) === 'due' ? 'Purchases you make on a card now mostly show up in next ' + pu() + '\'s card bills.' : ''}</p>
   </section>`;
 }
 
@@ -1348,7 +1416,7 @@ function renderIncome() {
       ? `That's before your budget starts (${esc(D.short(B.trendStart(S())))}), so it won't count.`
       : form.kind.value === 'From savings'
       ? `Counts as money in for <b>${esc(D.periodLabel(key, sd()))}</b> so its bills are covered. It isn't earnings, so your money-over-time graph leaves it out.`
-      : `Counts as income in <b>${esc(D.periodLabel(key, sd()))}</b>: it adds to that month's unplanned money and to your money-over-time graph.`;
+      : `Counts as income in <b>${esc(D.periodLabel(key, sd()))}</b>: it adds to that ${pu()}'s unplanned money and to your money-over-time graph.`;
   };
   form.date.addEventListener('change', hint);
   form.addEventListener('change', (e) => e.target.name === 'kind' && hint());
@@ -1580,14 +1648,15 @@ function renderMeeting() {
   const today = D.today();
   const m = B.meeting(S(), key, today);
   const label = D.periodLabel(key, sd());
-  const mname = label.split(' ')[0];
+  const mname = payMode() ? 'this pay period' : label.split(' ')[0];
+  const Mname = mname[0].toUpperCase() + mname.slice(1);
   const head = m.started
-    ? `${longDay(today)} · ${m.daysLeft} day${m.daysLeft === 1 ? '' : 's'} left in ${mname}`
-    : `${longDay(today)} · ${mname} starts ${D.short(m.start)}`;
+    ? `${longDay(today)} · ${m.daysLeft} day${m.daysLeft === 1 ? '' : 's'} left in ${mname}${payMode() ? ` (${label})` : ''}`
+    : `${longDay(today)} · ${payMode() ? `the first pay period (${label})` : mname} starts ${D.short(m.start)}`;
 
   // talking points
   const talk = [];
-  if (m.net < 0) talk.push(`<li class="row tap" data-act="cover-savings" data-key="${key}" data-amount="${-m.net}"><span class="tp-ic">⚠️</span><div class="grow"><div>${esc(mname)} comes up <b class="neg">${money(-m.net)}</b> short</div><div class="sub">Paychecks don't cover the bills. Tap to cover it from savings.</div></div></li>`);
+  if (m.net < 0) talk.push(`<li class="row tap" data-act="cover-savings" data-key="${key}" data-amount="${-m.net}"><span class="tp-ic">⚠️</span><div class="grow"><div>${esc(Mname)} comes up <b class="neg">${money(-m.net)}</b> short</div><div class="sub">Paychecks don't cover the bills. Tap to cover it from savings.</div></div></li>`);
   for (const i of m.pastDue) talk.push(`<li class="row"><span class="tp-ic">⏰</span><div class="grow"><div>${esc(i.label)} isn't ticked off</div><div class="sub">Was due ${esc(D.short(i.date))} · ${money(-i.amount)}</div></div></li>`);
   for (const c of m.over) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🔴</span><div class="grow"><div>${esc(c.cat.name)} is <b class="neg">${money(-c.remaining)} over</b></div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)}</div></div></li>`);
   for (const c of m.fast) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🟠</span><div class="grow"><div>${esc(c.cat.name)} is going fast</div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)} · ${money(c.remaining)} left for ${m.daysLeft} days</div></div></li>`);
@@ -1596,7 +1665,7 @@ function renderMeeting() {
 
   const soFar = m.started
     ? `<section class="card">
-        <h2>So far in ${esc(mname)}</h2>
+        <h2>${payMode() ? 'So far this pay period' : `So far in ${esc(mname)}`}</h2>
         <div class="plan">
           <div class="plan-row"><span>Money in</span><b class="pos">+${money(m.soFar.received)}</b></div>
           <div class="plan-row"><span>Bills &amp; card bills paid</span><b>−${money(m.soFar.paid)}</b></div>
@@ -1627,13 +1696,13 @@ function renderMeeting() {
     .map(([w, list]) => `<div class="day-head">Week of ${esc(D.short(w))}</div><ul class="rows">${list.sort((a, b) => a.d.localeCompare(b.d)).map((x) => x.html).join('')}</ul>`)
     .join('');
   const comingCard = `<section class="card">
-    <h2>${m.started ? `Rest of ${esc(mname)}` : `Coming in ${esc(mname)}`}</h2>
+    <h2>${payMode() ? (m.started ? 'Rest of this pay period' : `Coming up · ${esc(label)}`) : m.started ? `Rest of ${esc(mname)}` : `Coming in ${esc(mname)}`}</h2>
     <div class="plan">
       <div class="plan-row"><span>Still coming in</span><b class="pos">+${money(ahead.in)}</b></div>
       <div class="plan-row"><span>Bills &amp; card bills to pay</span><b>−${money(ahead.out)}</b></div>
       ${ahead.planned ? `<div class="plan-row"><span>Planned spending</span><b>${money(ahead.planned)}</b></div>` : ''}
     </div>
-    ${weekHtml || '<p class="hint">Nothing else scheduled this month.</p>'}
+    ${weekHtml || `<p class="hint">Nothing else scheduled this ${pu()}.</p>`}
     <a class="btn wide" href="#/calendar">Open the calendar to plan spending</a>
   </section>`;
 
@@ -1653,7 +1722,7 @@ function renderMeeting() {
 const signed = (c) => (c > 0 ? `+${money(c)}` : c < 0 ? `−${money(-c)}` : money(0));
 // whole dollars for the narrow month table: "$2,800", "+$3,523", "−$291"
 const dollars = (c, sign = false) => `${c < 0 ? '−' : sign && c > 0 ? '+' : ''}$${Math.round(Math.abs(c) / 100).toLocaleString()}`;
-const monthShort = (key) => (sd() === 1 ? D.parse(`${key}-01`).toLocaleDateString(undefined, { month: 'short', year: '2-digit' }) : D.periodLabel(key, sd()));
+const monthShort = (key) => (payMode() ? D.short(key) : sd() === 1 ? D.parse(`${key}-01`).toLocaleDateString(undefined, { month: 'short', year: '2-digit' }) : D.periodLabel(key, sd()));
 const startLabel = (d) => D.parse(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 function trendTile() {
@@ -1684,7 +1753,7 @@ function renderTrend() {
   const shown = points.length ? points : f.days;
   const ins = sum(f.events.filter((e) => e.amount > 0), (e) => e.amount);
   const outs = -sum(f.events.filter((e) => e.amount < 0), (e) => e.amount);
-  const key = currentPeriod();
+  const key = homePeriod();
   const { start, end } = D.periodRange(key, sd());
   const pays = B.paychecks(S(), start, end);
   const deps = B.depositsBetween(S(), start, end);
@@ -1710,8 +1779,8 @@ function renderTrend() {
       : `<section class="card"><h2>Money over time</h2>
       <p>Your graph starts on <b>${esc(startLabel(f.start))}</b>. From then on it starts at $0 and goes up with each paycheck and down with money that leaves checking, so you can see if you're making or losing money over time.</p></section>`}
     ${monthRows
-      ? `<section class="card"><h2>Month by month</h2>
-      <table class="mtable"><thead><tr><th scope="col">Month</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">Net</th><th scope="col">Total</th></tr></thead><tbody>${monthRows}</tbody></table></section>`
+      ? `<section class="card"><h2>${payMode() ? 'Pay period by pay period' : 'Month by month'}</h2>
+      <table class="mtable"><thead><tr><th scope="col">${payMode() ? 'Starts' : 'Month'}</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">Net</th><th scope="col">Total</th></tr></thead><tbody>${monthRows}</tbody></table></section>`
       : ''}
     <section class="card">
       <h2>Money in · ${esc(D.periodLabel(key, sd()))} <small>${money(sum(pays, (p) => p.amount) + sum(deps, (d) => d.amount))}</small></h2>
@@ -1724,7 +1793,7 @@ function renderTrend() {
           <div class="amt pos">+${money(d.amount)}</div></li>` }))]
         .sort((a, b) => a.date.localeCompare(b.date))
         .map((r) => r.html)
-        .join('') || '<li class="empty">No paychecks this month.</li>'}</ul>
+        .join('') || `<li class="empty">No paychecks this ${pu()}.</li>`}</ul>
       <button class="btn wide" data-act="add-deposit">+ Add extra income (bonus, refund, sold something)</button>
     </section>
     <section class="card">
@@ -1782,7 +1851,7 @@ function coverFromSavings(key, amount) {
   const { start, end } = D.periodRange(key, sd());
   const t = D.today();
   openForm({
-    title: `Cover ${D.periodLabel(key, sd()).split(' ')[0]} from savings`,
+    title: `Cover ${payMode() ? 'this pay period' : pName(key)} from savings`,
     saveLabel: 'Save',
     values: { amount, date: t < start ? start : t > end ? end : t, note: '' },
     fields: [
@@ -1804,7 +1873,7 @@ function editTrendStart() {
   openForm({
     title: 'Budget starts on',
     values: { start: B.trendStart(S()) },
-    fields: [{ name: 'start', label: 'Start date', type: 'date', hint: 'Earlier months are ignored, and the money-over-time graph starts at $0 on this day.' }],
+    fields: [{ name: 'start', label: 'Start date', type: 'date', hint: 'Anything before this is ignored, and the money-over-time graph starts at $0 on this day.' }],
     onSave: (v) => {
       if (!v.start) return 'Pick a date.';
       store.setSettings({ trendStart: v.start });
@@ -1833,7 +1902,7 @@ function wrapCard(key) {
     ? `<div class="wrap-big pos">${money(w.leftOver)}</div><div class="hero-sub">${w.finished ? 'left over' : 'left over so far'} — ${w.leftOver > 0 ? 'under budget' : 'right on budget'}</div>`
     : `<div class="wrap-big neg">${money(-w.leftOver)}</div><div class="hero-sub">${w.finished ? 'more went out than came in' : 'over so far'}</div>`;
   return `<section class="card wrap">
-    <h2>${esc(label)} wrap-up${w.finished ? '' : ' <small>month not over yet</small>'}</h2>
+    <h2>${esc(label)} wrap-up${w.finished ? '' : ` <small>${pu()} not over yet</small>`}</h2>
     ${big}
     <div class="plan">
       ${line(`Paychecks`, w.income, '+')}
@@ -1849,7 +1918,7 @@ function wrapCard(key) {
     ${w.leftOver > 0
       ? `<p class="save-line">${w.moved ? 'You can still move' : 'You can move'} <b>${money(w.canMove)}</b> to savings${w.moved ? ` (${money(w.moved)} already moved)` : ''}.</p>
          ${w.canMove > 0 ? `<button class="btn primary wide" data-act="add-transfer" data-period="${key}">Record a transfer to savings</button>` : ''}`
-      : '<p class="hint">Nothing left over to move to savings this month.</p>'}
+      : `<p class="hint">Nothing left over to move to savings this ${pu()}.</p>`}
   </section>`;
 }
 
@@ -1940,8 +2009,8 @@ function editCategory(id) {
     values: rec || { color: '#2563eb' },
     fields: [
       { name: 'name', label: 'Name' },
-      { name: 'budget', label: 'Monthly amount', type: 'money' },
-      { name: 'rollover', label: 'Roll unspent money (or overspending) into next month', type: 'checkbox' },
+      { name: 'budget', label: payMode() ? 'Amount per pay period (4 weeks)' : 'Monthly amount', type: 'money' },
+      { name: 'rollover', label: `Roll unspent money (or overspending) into next ${pu()}`, type: 'checkbox' },
       { name: 'color', label: 'Color', type: 'color' },
     ],
     onSave: (v) => {
@@ -2075,6 +2144,7 @@ document.addEventListener('click', async (e) => {
       case 'edit-paycheck': return editPaycheck(id, el.dataset.date);
       case 'add-deposit': return editDeposit(null);
       case 'edit-deposit': return editDeposit(id);
+      case 'period-anchor': return switchPeriods(true, true);
       case 'fab': return route().name === 'calendar' && route().id !== 'meeting' && ui.calSel ? addOn(ui.calSel) : go('#/add');
       case 'cal-month': ui.calMonth = shiftMonth(calMonth(), Number(el.dataset.n)); ui.calDay = null; return render();
       case 'cal-day': ui.calDay = el.dataset.date; render(); return document.getElementById('calday')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

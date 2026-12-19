@@ -143,3 +143,22 @@ planned day to log spending for it, skip just that day, or change the plan.
   the past 7 days by category and how planned spending went;
 - the rest of the month, week by week: paydays, bills, card bills and planned
   spending.
+
+## Budget every 2 paychecks (4-week pay periods)
+
+Setup → Household → **Budget period** can be **Every 2 paychecks (4 weeks)**
+instead of calendar months. Each period starts on a payday and has exactly 2
+paychecks (with pay every 2 weeks), e.g. Dec 24 – Jan 20, Jan 21 – Feb 17, …
+(13 periods a year).
+
+- Switching asks for the payday the first period starts on, changes category
+  amounts from monthly to per period (× 12 ÷ 13, to the dollar), moves bill
+  payments and savings transfers to the period holding the same date, and
+  starts the money-over-time graph on that payday.
+- Bills keep their due dates. A monthly bill counts in the period holding its
+  due date; once a year each monthly bill has no due date in a period (for a
+  bill due on the 1st with periods from Dec 24, that's Sep 2 – 29), which
+  shows up as extra money.
+- Card purchases count in the period their card bill is due.
+- The Calendar tab still shows calendar months.
+- Switching back to calendar months reverses the amounts (× 13 ÷ 12).

@@ -3,7 +3,21 @@
 import * as D from './dates.js';
 import { sum } from './util.js';
 
-const startDay = (state) => state.settings.monthStartDay || 1;
+/* The budget period: calendar months starting on monthStartDay, or (with
+ * periodMode 'paycheck') 4-week periods of 2 paychecks starting on the
+ * periodAnchor payday. Passed to the date helpers as `sd`. */
+export const periodSpec = (state) =>
+  state.settings.periodMode === 'paycheck' && state.settings.periodAnchor ? { anchor: state.settings.periodAnchor } : state.settings.monthStartDay || 1;
+const startDay = periodSpec;
+export const payPeriods = (state) => typeof periodSpec(state) === 'object';
+
+// A stored startPeriod as a key of the current kind of period (it may have
+// been saved as a month "YYYY-MM" or a pay period "YYYY-MM-DD").
+export function normKey(sp, sd) {
+  if (!sp) return sp;
+  if ((typeof sd === 'object') === (sp.length === 10)) return sp;
+  return D.periodKeyFor(sp.length === 7 ? `${sp}-01` : sp, sd);
+}
 
 // 'due'      – a credit card purchase counts in the budget month its card
 //              bill is due (pay-when-due / cash flow). Default.
@@ -182,7 +196,8 @@ export function categorySummaries(state, key) {
       const { spent, card } = m.get(key) || { spent: 0, card: 0 };
       let carry = 0;
       // roll over from when the category was added, but never from before the budget's start
-      const from = cat.startPeriod && cat.startPeriod > firstPeriod(state) ? cat.startPeriod : firstPeriod(state);
+      const sp = normKey(cat.startPeriod, startDay(state));
+      const from = sp && sp > firstPeriod(state) ? sp : firstPeriod(state);
       if (cat.rollover && cat.startPeriod && from < key) {
         let p = from;
         for (let i = 0; p < key && i < 240; i++, p = D.shiftPeriod(p, 1)) {
@@ -204,11 +219,14 @@ export function categorySummaries(state, key) {
 
 export const billCard = (state, bill) => (bill.cardId && state.accounts.find((a) => a.id === bill.cardId && a.type === 'credit')) || null;
 
+// The date a monthly bill is due within a budget period, or null if it
+// isn't due in it (a 4-week pay period sometimes misses a monthly bill).
 export function billDueInPeriod(bill, key, sd = 1) {
-  for (const n of [-1, 0, 1]) {
-    const [y, m] = D.shiftPeriod(key, n).split('-').map(Number);
-    const d = D.iso(D.dateOn(y, m - 1, bill.dueDay || 1));
-    if (D.periodKeyFor(d, sd) === key) return d;
+  const { start, end } = D.periodRange(key, sd);
+  const s = D.parse(start);
+  for (let n = 0; n <= 2; n++) {
+    const d = D.iso(D.dateOn(s.getFullYear(), s.getMonth() + n, bill.dueDay || 1));
+    if (d >= start && d <= end) return d;
   }
   return null;
 }
@@ -225,7 +243,7 @@ export function cardCharges(state, start, end) {
     // A recurring charge has usually been hitting the card for a while
     // before it's entered here, so count the two months before it was added:
     // those charges are on statements you still have to pay.
-    const firstOcc = bill.startPeriod ? D.shiftPeriod(bill.startPeriod, -2) : null;
+    const firstOcc = bill.startPeriod ? D.shiftPeriod(bill.startPeriod.slice(0, 7), -2) : null;
     for (let i = -1; i < 400; i++) {
       const y = s.getFullYear();
       const m = s.getMonth() + i;
@@ -312,7 +330,7 @@ export function billStatus(state, key, todayStr = D.today()) {
       }
       continue;
     }
-    if (bill.startPeriod && bill.startPeriod > key) continue;
+    if (bill.startPeriod && normKey(bill.startPeriod, sd) > key) continue;
     if ((bill.frequency || 'monthly') !== 'monthly') {
       const { end } = D.periodRange(key, sd);
       for (const o of billOccurrences(state, bill, start, end)) {
@@ -321,10 +339,12 @@ export function billStatus(state, key, todayStr = D.today()) {
       }
       continue;
     }
+    const due = billDueInPeriod(bill, key, sd);
+    if (!due) continue;
     const paid = state.transactions.find((t) => t.billId === bill.id && t.billPeriod === key && !t.billDate) || null;
     const entered = (state.billAmounts || []).find((a) => a.id === billAmountId(bill.id, key)) || null;
     const amount = paid ? paid.amount : entered ? entered.amount : billEstimate(state, bill, key);
-    out.push({ bill, due: billDueInPeriod(bill, key, sd), amount, paid, card: null, charged: false, estimated: !paid && !entered && !!bill.varies, entered });
+    out.push({ bill, due, amount, paid, card: null, charged: false, estimated: !paid && !entered && !!bill.varies, entered });
   }
   return out.sort((a, b) => (a.due || '').localeCompare(b.due || ''));
 }
@@ -824,4 +844,48 @@ export function meeting(state, key, todayStr = D.today()) {
     good: pace.good,
     pastDue,
   };
+}
+
+/* ---------- Switching between months and pay periods ----------
+ * What has to change when the kind of budget period changes: category
+ * amounts are scaled (12 months = 13 four-week periods), and records tied to
+ * a period (bill payments, bill amounts entered, savings transfers) move to
+ * the new period holding the same date. Returns the settings and the records
+ * to save / remove. */
+export function periodSwitch(state, toPay, anchor) {
+  const oldSd = periodSpec(state);
+  const settings = toPay
+    ? { periodMode: 'paycheck', periodAnchor: anchor, trendStart: anchor }
+    : { periodMode: 'month' };
+  const newSd = toPay ? { anchor } : state.settings.monthStartDay || 1;
+  // only rescale when the kind of period changes (not when the start payday moves)
+  const [num, den] = toPay === payPeriods(state) ? [1, 1] : toPay ? [12, 13] : [13, 12];
+  const factor = num / den;
+  const puts = [];
+  const removes = [];
+  for (const c of state.categories) {
+    if (c.budget && factor !== 1) puts.push(['categories', { ...c, budget: Math.round((c.budget * num) / den / 100) * 100 }]);
+  }
+  const bills = new Map(state.bills.map((b) => [b.id, b]));
+  const moveKey = (oldKey, bill) => {
+    const due = bill && (bill.frequency || 'monthly') === 'monthly' && !bill.cardId ? billDueInPeriod(bill, oldKey, oldSd) : null;
+    return D.periodKeyFor(due || D.periodRange(oldKey, oldSd).start, newSd);
+  };
+  for (const t of state.transactions) {
+    if (t.billId && t.billPeriod && !t.billDate && !t.billOcc) {
+      const k = moveKey(t.billPeriod, bills.get(t.billId));
+      if (k !== t.billPeriod) puts.push(['transactions', { ...t, billPeriod: k }]);
+    }
+  }
+  for (const a of state.billAmounts || []) {
+    const k = moveKey(a.period, bills.get(a.billId));
+    if (k === a.period) continue;
+    removes.push(['billAmounts', a.id]);
+    puts.push(['billAmounts', { ...a, id: billAmountId(a.billId, k), period: k }]);
+  }
+  for (const x of state.transfers || []) {
+    const k = D.periodKeyFor(D.periodRange(x.period, oldSd).end, newSd);
+    if (k !== x.period) puts.push(['transfers', { ...x, period: k }]);
+  }
+  return { settings, puts, removes };
 }

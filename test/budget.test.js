@@ -725,3 +725,58 @@ test('planned spending vs what was logged that day', () => {
   assert.equal(days.get('2027-01-11').spent, 18000);
   assert.equal(days.get('2027-01-25').plans.length, 1);
 });
+
+/* ---------- 4-week pay periods ---------- */
+
+const payState = (over = {}) =>
+  normalize({
+    settings: { members: ['A', 'B'], monthStartDay: 1, periodMode: 'paycheck', periodAnchor: '2026-12-24', trendStart: '2026-12-24' },
+    incomes: [{ id: 'p', name: 'Pay', amount: 250000, frequency: 'biweekly', anchorDate: '2026-12-24' }],
+    categories: [{ id: 'g', name: 'Groceries', budget: 74000, startPeriod: '2027-01' }],
+    accounts: [{ id: 'visa', name: 'Visa', type: 'credit', closingDay: 28, dueDay: 22 }],
+    bills: [{ id: 'm', name: 'Mortgage', amount: 180000, dueDay: 1, startPeriod: '2027-01' }],
+    ...over,
+  });
+
+test('pay periods: 4 weeks from payday, always 2 paychecks', () => {
+  const s = payState();
+  const sd = B.periodSpec(s);
+  assert.equal(D.periodKeyFor('2027-01-05', sd), '2026-12-24');
+  assert.equal(D.periodKeyFor('2027-01-21', sd), '2027-01-21');
+  assert.deepEqual(D.periodRange('2026-12-24', sd), { start: '2026-12-24', end: '2027-01-20' });
+  assert.equal(D.periodLabel('2026-12-24', sd), 'Dec 24 – Jan 20');
+  assert.equal(D.shiftPeriod('2026-12-24', 1), '2027-01-21');
+  assert.equal(B.firstPeriod(s), '2026-12-24');
+  for (let k = '2026-12-24', i = 0; i < 13; i++, k = D.shiftPeriod(k, 1)) {
+    assert.equal(B.overview(s, k, '2026-12-20').pay.length, 2, k);
+  }
+  const ov = B.overview(s, '2026-12-24', '2026-12-20');
+  assert.equal(ov.income, 500000);
+  assert.deepEqual(ov.bills.map((b) => b.due), ['2027-01-01']);
+  // Sep 2 – 29 has no 1st of the month: no mortgage that period
+  assert.deepEqual(B.overview(s, '2027-09-02', '2026-12-20').bills, []);
+  // groceries budget counted from the period holding Jan 1
+  assert.equal(B.categorySummaries(s, '2026-12-24')[0].budget, 74000);
+});
+
+test('pay periods: card purchases count in the period the card bill is due', () => {
+  const s = payState({ transactions: [{ id: 't', categoryId: 'g', amount: 5000, date: '2027-01-10', accountId: 'visa' }] });
+  // statement closes Jan 28, due Feb 22 -> period Feb 18 – Mar 17
+  assert.equal(B.txPeriod(s, s.transactions[0]), '2027-02-18');
+  assert.equal(B.categorySummaries(s, '2027-02-18')[0].spent, 5000);
+});
+
+test('switching to pay periods scales budgets and moves bill payments', () => {
+  const s = base({
+    categories: [{ id: 'g', name: 'Groceries', budget: 80000 }],
+    bills: [{ id: 'm', name: 'Mortgage', amount: 180000, dueDay: 1 }],
+    transactions: [{ id: 'pm', billId: 'm', billPeriod: '2027-02', amount: 180000, date: '2027-01-30' }],
+    transfers: [{ id: 'x', period: '2027-01', amount: 10000, date: '2027-02-02' }],
+  });
+  const sw = B.periodSwitch(s, true, '2026-12-24');
+  assert.deepEqual(sw.settings, { periodMode: 'paycheck', periodAnchor: '2026-12-24', trendStart: '2026-12-24' });
+  const put = (type, id) => sw.puts.find(([t, r]) => t === type && r.id === id)?.[1];
+  assert.equal(put('categories', 'g').budget, 73800); // $800 × 12 ÷ 13, to the dollar
+  assert.equal(put('transactions', 'pm').billPeriod, '2027-01-21'); // Feb 1 is in Jan 21 – Feb 17
+  assert.equal(put('transfers', 'x').period, '2027-01-21'); // January ended Jan 31
+});

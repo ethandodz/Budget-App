@@ -40,7 +40,17 @@ export const addDaysIso = (s, n) => iso(addDays(parse(s), n));
  * startDay = 15, "2026-12" runs Dec 15 – Jan 14 (handy if you budget from
  * payday to payday).
  */
+/* Pay periods: with startDay = { anchor: 'YYYY-MM-DD' } the budget runs in
+ * 4-week periods (2 paychecks every 2 weeks) starting on the anchor payday.
+ * Their key is the period's first day, "YYYY-MM-DD". */
+export const PERIOD_DAYS = 28;
+const isPayKey = (key) => key.length === 10;
+
 export function periodKeyFor(dateStr, startDay = 1) {
+  if (startDay && typeof startDay === 'object') {
+    const n = Math.floor(daysBetween(startDay.anchor, dateStr) / PERIOD_DAYS);
+    return addDaysIso(startDay.anchor, n * PERIOD_DAYS);
+  }
   const d = parse(dateStr);
   let y = d.getFullYear();
   let m = d.getMonth();
@@ -52,12 +62,14 @@ export function periodKeyFor(dateStr, startDay = 1) {
 }
 
 export function shiftPeriod(key, n) {
+  if (isPayKey(key)) return addDaysIso(key, n * PERIOD_DAYS);
   const [y, m] = key.split('-').map(Number);
   const d = new Date(y, m - 1 + n, 1);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 }
 
 export function periodRange(key, startDay = 1) {
+  if (isPayKey(key)) return { start: key, end: addDaysIso(key, PERIOD_DAYS - 1) };
   const [y, m] = key.split('-').map(Number);
   const start = dateOn(y, m - 1, startDay);
   const end = addDays(dateOn(y, m, startDay), -1);
@@ -73,6 +85,10 @@ export function short(dateStr) {
 }
 
 export function periodLabel(key, startDay = 1) {
+  if (isPayKey(key)) {
+    const r = periodRange(key);
+    return `${short(r.start)} – ${short(r.end)}`;
+  }
   const [y, m] = key.split('-').map(Number);
   if (startDay === 1) return `${MONTHS_LONG[m - 1]} ${y}`;
   const r = periodRange(key, startDay);
