@@ -129,6 +129,7 @@ function renderHome() {
     ? `<section class="card">
         <h2>Coming up <small>next 31 days</small></h2>
         ${receivedLine}
+        <a class="see-all" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
         ${up.length ? `<div class="sub flow">Still coming in <b class="pos">+${money(upIn)}</b> · going out <b>−${money(upOut)}</b></div>` : ''}
         <ul class="rows">${up
           .map(
@@ -255,8 +256,8 @@ function ago(ms) {
 // The latest things either of you added or changed.
 function recentActivity() {
   const since = Date.now() - 7 * 86400000;
-  const items = S()
-    .transactions.filter((t) => (t.updatedAt || t.createdAt || 0) > since)
+  const items = [...S().transactions, ...S().deposits.map((d) => ({ ...d, deposit: true }))]
+    .filter((t) => (t.updatedAt || t.createdAt || 0) > since)
     .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
     .slice(0, 5);
   if (!items.length) return '';
@@ -264,13 +265,15 @@ function recentActivity() {
     const edited = t.updatedBy && t.updatedAt - (t.createdAt || 0) > 60000;
     const person = (edited ? t.updatedBy : t.createdBy || t.who) || 'Someone';
     const bill = t.billId ? store.get('bills', t.billId) : null;
-    const what = bill
+    const what = t.deposit
+      ? `${edited ? 'edited' : 'added'} income +${money(t.amount)}${t.note ? ` · ${t.note}` : ''}`
+      : bill
       ? t.billOcc
         ? `changed ${bill.name} to ${money(t.amount)}`
         : `paid ${bill.name} · ${money(t.amount)}`
       : `${edited ? 'edited' : 'added'} ${money(t.amount)} · ${catName(t.categoryId)}${t.note ? ` · ${t.note}` : ''}`;
     const isMe = person === me();
-    const act = t.billOcc ? `data-act="adjust-charge" data-id="${t.billId}" data-occ="${t.billOcc}"` : `data-act="edit-tx" data-id="${t.id}"`;
+    const act = t.deposit ? `data-act="edit-deposit" data-id="${t.id}"` : t.billOcc ? `data-act="adjust-charge" data-id="${t.billId}" data-occ="${t.billOcc}"` : `data-act="edit-tx" data-id="${t.id}"`;
     return `<li class="row tap" ${act}>
       <span class="avatar ${isMe ? 'me' : ''}">${esc((person[0] || '?').toUpperCase())}</span>
       <div class="grow"><div><b>${esc(isMe ? 'You' : person)}</b> ${esc(what)}</div><div class="sub">${esc(ago(t.updatedAt || t.createdAt))}</div></div>
@@ -307,6 +310,7 @@ function renderAdd(id) {
   const cats = B.categorySummaries(S(), land.key);
 
   view.innerHTML = `
+    ${tx ? '' : addSwitch('spending')}
     <form class="card add-form" id="txform" autocomplete="off">
       <h2>${tx ? 'Edit' : 'Add'} ${bill ? 'bill payment' : 'spending'}</h2>
       <label class="amount-field"><span>$</span>
@@ -410,8 +414,10 @@ function renderActivity() {
   const auto = B.billStatus(S(), key)
     .filter((b) => b.card && !b.paid)
     .map((b) => ({ id: `auto-${b.bill.id}-${b.occ}`, auto: true, billId: b.bill.id, billOcc: b.occ, date: b.due, amount: b.amount, accountId: b.card.id, who: '' }));
-  const list = [...S().transactions.filter((t) => periodOf(t) === key), ...auto]
-    .filter((t) => (!f.cat || (f.cat === 'bills' ? t.billId : t.categoryId === f.cat)) && (!f.acct || (t.accountId || 'none') === f.acct) && (!f.who || t.who === f.who))
+  const sdk = sd();
+  const deps = S().deposits.filter((d) => D.periodKeyFor(d.date, sdk) === key).map((d) => ({ ...d, deposit: true }));
+  const list = [...S().transactions.filter((t) => periodOf(t) === key), ...auto, ...deps]
+    .filter((t) => (t.deposit ? (!f.cat || f.cat === 'income') && !f.acct : !f.cat || (f.cat === 'bills' ? t.billId : t.categoryId === f.cat)) && (t.deposit || !f.acct || (t.accountId || 'none') === f.acct) && (!f.who || t.who === f.who))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 
   const groups = new Map();
@@ -424,12 +430,12 @@ function renderActivity() {
   view.innerHTML = `
     ${periodNav()}
     <div class="filters">
-      <select data-filter="cat">${opt('', 'All categories', f.cat)}${opt('bills', 'Fixed bills', f.cat)}${S().categories.map((c) => opt(c.id, c.name, f.cat)).join('')}</select>
+      <select data-filter="cat">${opt('', 'All categories', f.cat)}${opt('bills', 'Fixed bills', f.cat)}${opt('income', 'Extra income', f.cat)}${S().categories.map((c) => opt(c.id, c.name, f.cat)).join('')}</select>
       <select data-filter="acct">${opt('', 'All cards', f.acct)}${S().accounts.map((a) => opt(a.id, a.name, f.acct)).join('')}${opt('none', 'Other / cash', f.acct)}</select>
       ${members().length > 1 ? `<select data-filter="who">${opt('', 'Everyone', f.who)}${members().map((m) => opt(m, m, f.who)).join('')}</select>` : ''}
     </div>
     <section class="card">
-      <h2>${list.length} transaction${list.length === 1 ? '' : 's'} <small>${money(sum(list, (t) => t.amount))}</small></h2>
+      <h2>${list.length} transaction${list.length === 1 ? '' : 's'} <small>${money(sum(list.filter((t) => !t.deposit), (t) => t.amount))} spent${deps.length ? ` · +${money(sum(list.filter((t) => t.deposit), (t) => t.amount))} in` : ''}</small></h2>
       ${byDue && S().accounts.some((a) => a.type === 'credit') ? '<p class="hint">Credit card purchases are listed in the month their card bill is due.</p>' : ''}
       ${
         list.length
@@ -437,6 +443,12 @@ function renderActivity() {
               .map(
                 ([date, txs]) => `<div class="day-head">${esc(D.weekday(date))}</div><ul class="rows">${txs
                   .map((t) => {
+                    if (t.deposit) {
+                      return `<li class="row tap" data-act="edit-deposit" data-id="${t.id}">
+                      <span class="dot" style="background:var(--pos)"></span>
+                      <div class="grow"><div>${esc(t.note || 'Extra income')}</div><div class="sub">${esc(['Extra income', members().length > 1 ? t.who : ''].filter(Boolean).join(' · '))}</div></div>
+                      <div class="amt pos">+${money(t.amount)}</div></li>`;
+                    }
                     const cat = t.billId ? null : store.get('categories', t.categoryId);
                     const title = t.billId ? store.get('bills', t.billId)?.name || 'Bill' : t.note || cat?.name || 'Spending';
                     const kind = t.billOcc ? (t.date > D.today() ? 'Automatic charge (scheduled)' : 'Automatic charge') : t.billId ? 'Fixed bill' : t.note ? cat?.name || '' : '';
@@ -1207,8 +1219,67 @@ function inOutCard(key, ov) {
       <div class="plan-row"><span>Bills &amp; card bills</span><b>−${money(io.out)}</b></div>
       <div class="plan-row total"><span>= Left after bills</span><b class="${io.net < 0 ? 'neg' : ''}">${io.net < 0 ? '−' : ''}${money(Math.abs(io.net))}</b></div>
     </div>
+    <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
     <p class="hint">That's what's left in checking for spending with your debit card and for savings. Card bills still adding up will grow as you use the card. ${B.cardMode(S()) === 'due' ? 'Purchases you make on a card this month mostly show up in next month\'s card bills.' : ''}</p>
   </section>`;
+}
+
+// "Spending | Income" switch at the top of the + screen
+function addSwitch(on) {
+  return `<div class="seg add-switch" role="tablist">
+    <a href="#/add" role="tab" class="${on === 'spending' ? 'on' : ''}" aria-selected="${on === 'spending'}">Spending</a>
+    <a href="#/add/income" role="tab" class="${on === 'income' ? 'on' : ''}" aria-selected="${on === 'income'}">Income</a>
+  </div>`;
+}
+
+const INCOME_KINDS = ['Bonus', 'Tax refund', 'Gift', 'Sold something', 'Reimbursement', 'Other'];
+
+// Add extra income: bonus, tax refund, gift cash… (paychecks come in on their own)
+function renderIncome() {
+  const v = { date: D.today(), who: me() };
+  view.innerHTML = `
+    ${addSwitch('income')}
+    <form class="card add-form" id="incform" autocomplete="off">
+      <h2>Add extra income</h2>
+      <label class="amount-field"><span>$</span><input name="amount" inputmode="decimal" placeholder="0.00" required autofocus></label>
+      <fieldset class="chips"><legend>What is it?</legend>
+        ${INCOME_KINDS.map((k, i) => `<label class="chip"><input type="radio" name="kind" value="${esc(k)}" ${i === 0 ? 'checked' : ''}><span>${esc(k)}</span></label>`).join('')}
+      </fieldset>
+      <label>Date it came in <input type="date" name="date" value="${esc(v.date)}" required></label>
+      ${members().length > 1
+        ? `<fieldset class="seg"><legend>Whose</legend>${members().map((m) => `<label><input type="radio" name="who" value="${esc(m)}" ${v.who === m ? 'checked' : ''}><span>${esc(m)}</span></label>`).join('')}</fieldset>`
+        : ''}
+      <label>Note <input name="note" placeholder="e.g. Grandma's Christmas gift (optional)"></label>
+      <p class="hint" id="inchint"></p>
+      <div class="actions">
+        <span class="grow"></span>
+        <button type="button" class="btn" data-act="back">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+    <p class="hint center">Regular paychecks are added automatically. To change one paycheck's amount, tap it on Home.</p>`;
+  const form = document.getElementById('incform');
+  const hint = () => {
+    const d = form.date.value || D.today();
+    const key = D.periodKeyFor(d, sd());
+    const early = key < B.firstPeriod(S());
+    document.getElementById('inchint').innerHTML = early
+      ? `That's before your budget starts (${esc(D.short(B.trendStart(S())))}), so it won't count.`
+      : `Counts as income in <b>${esc(D.periodLabel(key, sd()))}</b>: it adds to that month's unplanned money and to your money-over-time graph.`;
+  };
+  form.date.addEventListener('change', hint);
+  hint();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const amount = parseMoney(f.get('amount'));
+    if (!amount || amount <= 0) return toast('Enter an amount');
+    const kind = f.get('kind') || 'Other';
+    const note = String(f.get('note') || '').trim();
+    store.put('deposits', { amount, date: f.get('date') || D.today(), note: note ? (kind === 'Other' ? note : `${kind} · ${note}`) : kind, kind, who: f.get('who') || me() });
+    toast(`+${money(amount)} ${kind.toLowerCase()} added`);
+    go('#/');
+  };
 }
 
 /* ---------- Money over time ---------- */
@@ -1710,7 +1781,7 @@ function render() {
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
-  if (r.name === 'add') renderAdd();
+  if (r.name === 'add') (r.id === 'income' ? renderIncome() : renderAdd());
   else if (r.name === 'edit') renderAdd(r.id);
   else if (r.name === 'activity') renderActivity();
   else if (r.name === 'cards') renderCards();

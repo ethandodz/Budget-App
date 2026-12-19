@@ -320,3 +320,10 @@ dialog { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior:
 .split-row small { color: var(--muted); }
 .split-row input { width: 110px; flex: none; text-align: right; margin: 0; }
 .icon-btn:disabled { opacity: 0.3; cursor: default; }
+
+/* Spending | Income switch on the + screen */
+.add-switch { display: flex; gap: 0; margin: 0 0 12px; background: var(--card); border-radius: 12px; padding: 4px; }
+.add-switch a { flex: 1; text-align: center; padding: 9px; border-radius: 9px; text-decoration: none; color: var(--muted); font-weight: 600; }
+.add-switch a.on { background: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .add-switch a.on { color: #062320; } }
+.center { text-align: center; }
