@@ -129,7 +129,7 @@ test('upcoming lists unpaid bills and card payments in date order', () => {
   assert.deepEqual(B.soFar(s, '2026-12-19').pastDue.map((i) => [i.label, i.date]), [['Mortgage', '2026-12-01']]);
 });
 
-test('starting mid-month: paychecks received, unticked bills, card balance from unplanned money first', () => {
+test('starting mid-month: paychecks received, unticked bills, card balance counted as a bill', () => {
   const s = base({
     incomes: [{ id: 'p', name: 'Pay', amount: 250000, frequency: 'biweekly', anchorDate: '2026-12-04' }],
     bills: [{ id: 'm', name: 'Mortgage', amount: 200000, dueDay: 1 }],
@@ -143,11 +143,10 @@ test('starting mid-month: paychecks received, unticked bills, card balance from 
   assert.equal(f.receivedTotal, 500000);
   assert.deepEqual(f.pastDue.map((i) => i.label), ['Mortgage']); // the Visa is due Dec 22, still ahead
   const ov = B.overview(s, '2026-12', '2026-12-19');
-  // income 5000 − mortgage 2000 − groceries 600 = 2400 unplanned; the 2500 Visa balance uses 2400 of it
-  assert.equal(ov.unassigned, 240000);
-  assert.equal(ov.cardFromUnplanned, 240000);
-  assert.equal(ov.unplanned, 0);
-  assert.equal(ov.leftToSpend, 60000 - 10000 - 250000 + 240000);
+  // income 5000 − mortgage 2000 − Visa balance 2500 (a bill) − groceries 600 = −100
+  assert.equal(ov.billsTotal, 200000 + 250000);
+  assert.equal(ov.unassigned, -10000);
+  assert.equal(ov.leftToSpend, 60000 - 10000); // categories untouched
   // the wrap-up still counts all of it
   assert.equal(B.monthWrap(s, '2026-12', '2026-12-19').leftOver, 500000 - 200000 - 10000 - 250000);
 });
@@ -198,7 +197,7 @@ test('default mode counts card purchases in the month the bill is due', () => {
   assert.equal(ov.leftToSpend, 60000 - 15000);
 });
 
-test('an entered statement balance replaces the logged total and the difference hits the budget', () => {
+test('an entered statement balance replaces the logged total and the difference counts as a bill', () => {
   const s = dueState({
     transactions: [{ id: '1', date: '2026-12-01', amount: 10000, categoryId: 'g', accountId: 'visa' }],
     statements: [{ id: 'visa_2026-12-10', accountId: 'visa', close: '2026-12-10', balance: 180000 }],
@@ -207,7 +206,10 @@ test('an entered statement balance replaces the logged total and the difference 
   assert.equal(ov.cards[0].amount, 180000);
   assert.equal(ov.cards[0].tracked, 10000);
   assert.equal(ov.cardAdjust, 170000);
-  assert.equal(ov.leftToSpend, 60000 - 10000 - 170000);
+  // not spending: the categories only see what was logged
+  assert.equal(ov.leftToSpend, 60000 - 10000);
+  assert.equal(ov.catSpent, 10000);
+  assert.equal(ov.billsTotal, ov.fixedTotal + 170000);
   // In "month I buy" mode the statement is informational only
   const p = normalize({ ...s, settings: { ...s.settings, cardTiming: 'purchase' } });
   assert.equal(B.overview(p, '2027-01').cardAdjust, 0);

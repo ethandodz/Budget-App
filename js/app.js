@@ -211,12 +211,6 @@ function renderHome() {
   view.querySelectorAll('details[data-fold]').forEach((d) => d.addEventListener('toggle', () => (ui.folds[d.dataset.fold] = d.open)));
 }
 
-// Card balance typed in but not split into categories
-function adjustRowHtml(ov) {
-  return `<li class="cat-row tap" data-act="split-cards"><div class="cat-top"><span class="dot" style="background:#94a3b8"></span>
-        <span class="grow">Card balances not itemized</span><span class="amt ${ov.cardAdjust > 0 ? 'neg' : 'pos'}">${ov.cardAdjust > 0 ? '−' : '+'}${money(Math.abs(ov.cardAdjust))}</span></div>
-        <div class="sub"><b>Tap to split it into categories.</b> Statement balances you entered, minus the purchases logged here (often purchases from before you started using the app).${ov.cardFromUnplanned ? ` <b>${money(ov.cardFromUnplanned)}</b> of it is paid from your unplanned money${ov.cardAdjust > ov.cardFromUnplanned ? `; the other <b>${money(ov.cardAdjust - ov.cardFromUnplanned)}</b> comes out of what's left to spend` : ', so it doesn\'t reduce what\'s left to spend'}.` : ov.cardAdjust > 0 ? ' It comes out of what\'s left to spend.' : ''}</div></li>`;
-}
 
 // A card that folds open: the summary line shows the gist.
 function fold(id, summary, body, openByDefault = false) {
@@ -241,7 +235,7 @@ function heroCard(key, ov, { isCur, isPast, daysLeft, np, tp }) {
     : '';
   const pays = ov.pay.length;
   const why = ov.income
-    ? `${pays ? `${pays} paycheck${pays === 1 ? '' : 's'}` : 'Income'}${ov.extra.length ? ' + extra income' : ''} bring <b>${money(ov.income)}</b>. Bills take ${money(ov.billsTotal)}, your spending budget is ${money(ov.budgetTotal)}, and you've spent ${money(spent)} of it${ov.cardAdjust > ov.cardFromUnplanned ? ' (counting card balances not split into categories)' : ''}.${ov.unplanned > 0 ? ` ${money(ov.unplanned)} isn't planned yet.` : ov.unplanned < 0 ? ` <b>You've planned ${money(-ov.unplanned)} more than comes in.</b>` : ''}`
+    ? `${pays ? `${pays} paycheck${pays === 1 ? '' : 's'}` : 'Income'}${ov.extra.length ? ' + extra income' : ''} bring <b>${money(ov.income)}</b>. Bills take ${money(ov.billsTotal)}${ov.cardAdjust > 0 ? ` (including ${money(ov.cardAdjust)} of card balances from before)` : ''}, your spending budget is ${money(ov.budgetTotal)}, and you've spent ${money(spent)} of it.${ov.unplanned > 0 ? ` ${money(ov.unplanned)} isn't planned yet.` : ov.unplanned < 0 ? ` <b>You've planned ${money(-ov.unplanned)} more than comes in.</b>` : ''}`
     : 'Add your paychecks in Setup to see where your money goes.';
   const label = isPast ? `Left at the end of ${D.periodLabel(key, sd()).split(' ')[0]}` : `Left to spend${isCur ? ' this month' : ` in ${D.periodLabel(key, sd()).split(' ')[0]}`}`;
   return `<section class="card hero">
@@ -303,7 +297,6 @@ function categoryTiles(ov, pace, { isCur, byDue }) {
     <h2>Spending <small>${money(ov.catSpent)} of ${money(ov.budgetTotal)} spent</small></h2>
     <div class="tiles">${shown}</div>
     ${rest.length ? `<details class="more"><summary>Show ${rest.length} more categor${rest.length === 1 ? 'y' : 'ies'}</summary><div class="tiles">${rest.join('')}</div></details>` : ''}
-    ${ov.cardAdjust ? `<ul class="cats">${adjustRowHtml(ov)}</ul>` : ''}
     ${isCur ? '<p class="hint tiles-key"><i class="tick-key"></i> where you\'d be if you spent evenly through the month</p>' : ''}
   </section>`;
 }
@@ -683,7 +676,7 @@ function editStatement(accountId, close) {
         name: 'balance',
         label: `Balance for ${D.short(st.start)} – ${D.short(st.close)}, due ${D.short(st.due)}`,
         type: 'money',
-        hint: `You logged ${money(st.tracked)} of purchases on this card for these dates. Type the balance from the card's statement; any difference counts in ${D.periodLabel(D.periodKeyFor(st.due, sd()), sd())}'s budget. Leave it empty to use what you logged.`,
+        hint: `You logged ${money(st.tracked)} of purchases on this card for these dates. Type the balance from the card's statement; anything you didn't log counts as a bill in ${D.periodLabel(D.periodKeyFor(st.due, sd()), sd())} (not as category spending). Leave it empty to use what you logged.`,
       },
     ],
     onSave: (v) => {
@@ -691,7 +684,6 @@ function editStatement(accountId, close) {
       const next = { ...(rec || { id, accountId, close }), balance: v.balance };
       if (next.balance === null) delete next.balance;
       store.put('statements', next);
-      if (B.statementGap(S(), acct, close).gap > 0) setTimeout(() => splitStatement(accountId, close), 50);
     },
   });
 }

@@ -337,19 +337,17 @@ export function overview(state, key, todayStr = D.today()) {
     .flatMap((a) => statementsDueIn(state, a, key))
     .sort((a, b) => a.due.localeCompare(b.due));
   // In pay-when-due mode the itemised card purchases are already in the
-  // categories; a typed-in statement balance that differs (purchases from
-  // before you started tracking, interest, fees) is counted on top.
+  // categories. The rest of a typed-in statement balance (purchases from
+  // before you started tracking, interest, fees) is treated like a bill: it
+  // comes out of income before the spending budget, not out of a category.
   const cardAdjust = byDue ? sum(cards, (c) => (c.balance === null ? 0 : c.balance - c.tracked)) : 0;
   const extra = depositsBetween(state, start, end);
   const income = sum(pay, (p) => p.amount) + sum(extra, (d) => d.amount);
-  const billsTotal = sum(bills, (b) => b.amount);
+  const fixedTotal = sum(bills, (b) => b.amount);
+  const billsTotal = fixedTotal + cardAdjust;
   const done = (b) => (b.card ? b.charged : !!b.paid);
   const budgetTotal = sum(cats, (c) => c.budget);
   const unassigned = income - billsTotal - budgetTotal;
-  // A card balance bigger than what you logged (often purchases from before
-  // you started using the app) is paid from income nobody budgeted first;
-  // only the rest comes out of the spending categories.
-  const cardFromUnplanned = cardAdjust > 0 ? Math.min(cardAdjust, Math.max(0, unassigned)) : 0;
   return {
     cats,
     bills,
@@ -358,13 +356,13 @@ export function overview(state, key, todayStr = D.today()) {
     cards,
     cardAdjust,
     income,
+    fixedTotal,
     billsTotal,
     budgetTotal,
     unassigned,
-    cardFromUnplanned,
-    unplanned: unassigned - cardFromUnplanned,
-    catSpent: sum(cats, (c) => c.spent) + cardAdjust,
-    leftToSpend: sum(cats, (c) => c.remaining) - cardAdjust + cardFromUnplanned,
+    unplanned: unassigned,
+    catSpent: sum(cats, (c) => c.spent),
+    leftToSpend: sum(cats, (c) => c.remaining),
     billsPaid: sum(bills.filter(done), (b) => b.amount),
     billsUnpaid: sum(bills.filter((b) => !done(b)), (b) => b.amount),
   };
@@ -436,7 +434,7 @@ export function monthWrap(state, key, todayStr = D.today()) {
   const cats = ov.cats.map((c) => ({ ...c, under: c.budget - c.spent }));
   const plain = cats.filter((c) => !c.cat.rollover);
   const roll = cats.filter((c) => c.cat.rollover);
-  const spending = sum(plain, (c) => c.spent) + ov.cardAdjust;
+  const spending = sum(plain, (c) => c.spent);
   const setAside = sum(roll, (c) => c.budget);
   const leftOver = ov.income - ov.billsTotal - spending - setAside;
   const transfers = (state.transfers || []).filter((t) => t.period === key).sort((a, b) => a.date.localeCompare(b.date));
@@ -452,7 +450,7 @@ export function monthWrap(state, key, todayStr = D.today()) {
     setAside,
     leftOver,
     planned: ov.unassigned, // income nobody budgeted for
-    underBudget: sum(plain, (c) => c.under) - ov.cardAdjust, // categories: budget − spent
+    underBudget: sum(plain, (c) => c.under), // categories: budget − spent
     cats: plain.filter((c) => c.budget || c.spent).sort((a, b) => b.under - a.under),
     rollover: roll.filter((c) => c.budget || c.spent),
     transfers,
