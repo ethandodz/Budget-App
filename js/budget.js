@@ -244,6 +244,30 @@ export function billEstimate(state, bill, before) {
 
 export const billAmountId = (billId, period) => `${billId}_${period}`;
 
+// How often a fixed payment you pay yourself comes round. Card charges are
+// always monthly.
+export const billFreq = (bill) => (bill.cardId ? 'monthly' : bill.frequency || 'monthly');
+
+/* Dates (and amounts) of a repeating payment between start and end:
+ * 'payday'   – after each paycheck of bill.incomeId (or every paycheck if
+ *              none), a fixed amount or bill.percent of that paycheck;
+ * 'weekly' / 'biweekly' – every 7 / 14 days from bill.anchorDate. */
+export function billOccurrences(state, bill, start, end) {
+  const freq = bill.frequency || 'monthly';
+  if (freq === 'payday') {
+    const incs = state.incomes.filter((i) => !bill.incomeId || i.id === bill.incomeId);
+    const byDate = new Map();
+    for (const inc of incs) for (const p of paydaysBetween(inc, start, end)) byDate.set(p.date, (byDate.get(p.date) || 0) + p.amount);
+    return [...byDate]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([date, pay]) => ({ date, amount: bill.percent ? Math.round((pay * bill.percent) / 100) : bill.amount || 0, pay }));
+  }
+  if (freq === 'weekly' || freq === 'biweekly') {
+    return paydaysBetween({ frequency: freq, anchorDate: bill.anchorDate }, start, end).map((p) => ({ date: p.date, amount: bill.amount || 0 }));
+  }
+  return [];
+}
+
 /* Fixed bills for a budget month. Each entry: { bill, due, amount, paid,
  * card, charged, occ, estimated, entered }. `paid` is the payment
  * transaction for bank bills; card charges count as done once their charge
@@ -267,7 +291,15 @@ export function billStatus(state, key, todayStr = D.today()) {
       continue;
     }
     if (bill.startPeriod && bill.startPeriod > key) continue;
-    const paid = state.transactions.find((t) => t.billId === bill.id && t.billPeriod === key) || null;
+    if ((bill.frequency || 'monthly') !== 'monthly') {
+      const { end } = D.periodRange(key, sd);
+      for (const o of billOccurrences(state, bill, start, end)) {
+        const paid = state.transactions.find((t) => t.billId === bill.id && t.billDate === o.date) || null;
+        out.push({ bill, due: o.date, occ: o.date, amount: paid ? paid.amount : o.amount, paid, card: null, charged: false, estimated: false, entered: null, repeat: true });
+      }
+      continue;
+    }
+    const paid = state.transactions.find((t) => t.billId === bill.id && t.billPeriod === key && !t.billDate) || null;
     const entered = (state.billAmounts || []).find((a) => a.id === billAmountId(bill.id, key)) || null;
     const amount = paid ? paid.amount : entered ? entered.amount : billEstimate(state, bill, key);
     out.push({ bill, due: billDueInPeriod(bill, key, sd), amount, paid, card: null, charged: false, estimated: !paid && !entered && !!bill.varies, entered });
@@ -338,4 +370,68 @@ export function upcoming(state, todayStr, days = 31) {
   }
   // paychecks first on the same day
   return items.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'pay' ? -1 : b.kind === 'pay' ? 1 : 0));
+}
+
+/* ---------- Today: what's left until payday / month end ---------- */
+
+export function todayPlan(state, todayStr = D.today()) {
+  const sd = startDay(state);
+  const key = D.periodKeyFor(todayStr, sd);
+  const { end } = D.periodRange(key, sd);
+  const ov = overview(state, key, todayStr);
+  const daysLeft = D.daysBetween(todayStr, end) + 1; // including today
+  const pay = nextPayday(state, todayStr);
+  const untilPay = pay ? D.daysBetween(todayStr, pay.date) : null;
+  // money that still has to go out before the next payday (or month end)
+  const horizon = pay && pay.date <= end ? D.addDaysIso(pay.date, -1) : end;
+  const dueSoon = upcoming(state, todayStr, D.daysBetween(todayStr, horizon)).filter((i) => i.kind !== 'pay' && i.date <= horizon);
+  return {
+    today: todayStr,
+    key,
+    end,
+    daysLeft,
+    payday: pay,
+    untilPay,
+    horizon,
+    dueSoon,
+    dueSoonTotal: sum(dueSoon, (i) => i.amount),
+    leftToSpend: ov.leftToSpend,
+    perDay: daysLeft > 0 ? Math.floor(Math.max(0, ov.leftToSpend) / daysLeft) : 0,
+  };
+}
+
+/* ---------- Month wrap-up: how far under budget, what can go to savings ----
+ * Left over = income − fixed payments − spending, where a rollover category
+ * counts as its full budget (unspent money there is already saved up for
+ * later), and card balances you typed in count too. Transfers to savings you
+ * recorded for the month come off what's still free to move. */
+export function monthWrap(state, key, todayStr = D.today()) {
+  const { start, end } = D.periodRange(key, startDay(state));
+  const ov = overview(state, key, todayStr);
+  const cats = ov.cats.map((c) => ({ ...c, under: c.budget - c.spent }));
+  const plain = cats.filter((c) => !c.cat.rollover);
+  const roll = cats.filter((c) => c.cat.rollover);
+  const spending = sum(plain, (c) => c.spent) + ov.cardAdjust;
+  const setAside = sum(roll, (c) => c.budget);
+  const leftOver = ov.income - ov.billsTotal - spending - setAside;
+  const transfers = (state.transfers || []).filter((t) => t.period === key).sort((a, b) => a.date.localeCompare(b.date));
+  const moved = sum(transfers, (t) => t.amount);
+  return {
+    key,
+    start,
+    end,
+    finished: todayStr > end,
+    income: ov.income,
+    bills: ov.billsTotal,
+    spending,
+    setAside,
+    leftOver,
+    planned: ov.unassigned, // income nobody budgeted for
+    underBudget: sum(plain, (c) => c.under) - ov.cardAdjust, // categories: budget − spent
+    cats: plain.filter((c) => c.budget || c.spent).sort((a, b) => b.under - a.under),
+    rollover: roll.filter((c) => c.budget || c.spent),
+    transfers,
+    moved,
+    canMove: Math.max(0, leftOver - moved),
+  };
 }

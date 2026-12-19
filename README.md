@@ -25,6 +25,12 @@ The **Cards** tab shows each card's last statement (due date, Mark paid) and the
 
 **Bills whose amount changes (electric, water, gas).** When adding the payment, tick **Amount changes each month**. Until the month's real bill arrives, the budget uses an estimate (marked "≈"): the average of the last 3 months you actually paid or entered, or the typical amount you gave if there's no history yet. When the bill comes, tap the payment on Home and type the amount; "Left to spend" updates right away, and **Use estimate** undoes it. Tick it off when you pay. This works for bills paid from the bank and for ones charged automatically to a card.
 
+**Payments after each paycheck, every 2 weeks or every week.** For a tithe, savings or anything tied to payday, add a fixed payment and choose **How often → After each paycheck**. Pick which paycheck (or every paycheck) and either a fixed amount or a **percent** (type 10 for 10%). It's due on each real payday, so months with a third paycheck get a third payment. **Every 2 weeks** and **Every week** work from the date of any one payment. Each one is ticked off on its own on Home.
+
+**Today.** Home shows today's date, how many days are left in the month, how much you can spend per day, the next payday, and what still has to be paid before then. If the app stays open past midnight it moves to the new day by itself.
+
+**Month wrap-up: how far under budget, and what can go to savings.** Go back to a finished month on Home (‹) to see its wrap-up: paychecks − fixed payments − spending = **left over**. It's split into income you never budgeted and how far each category came in under or over. Unspent money in rollover categories stays there and isn't counted as free. For the first 10 days of a month, Home shows a note about how last month went. When you move money to savings, tap **Record a transfer to savings**: the wrap-up then shows what's still free to move.
+
 **Paycheck-to-paycheck months (optional).** In Setup, set "Budget month starts on day" to your payday (for example the 15th) and every month runs from payday to payday.
 
 ## Who did what

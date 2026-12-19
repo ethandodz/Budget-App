@@ -407,3 +407,98 @@ test('a varying card charge estimates from its past charged amounts', () => {
   assert.deepEqual([dec.amount, dec.estimated], [6000, true]); // (4000 + 8000) / 2
   assert.equal(B.statementInfo(s, s.accounts[0], '2027-01-10').tracked, 6000);
 });
+
+/* ---------- repeating payments: every paycheck, every 2 weeks ---------- */
+
+const tithe = (bill, over = {}) =>
+  base({
+    incomes: [
+      { id: 'p1', name: 'Pay', amount: 200000, frequency: 'biweekly', anchorDate: '2026-12-04' },
+      { id: 'p2', name: 'Wife', amount: 100000, frequency: 'monthly', day: 15, weekendEarly: false },
+    ],
+    bills: [{ id: 't', name: 'Tithe', startPeriod: '2026-10', ...bill }],
+    ...over,
+  });
+
+test('a tithe after each of one paycheck: one per payday, 10% of it', () => {
+  const s = tithe({ frequency: 'payday', incomeId: 'p1', percent: 10 });
+  // Dec paydays of p1: 4, 18 — Jan: 1, 15, 29 (three paychecks)
+  assert.deepEqual(B.billStatus(s, '2026-12', '2026-12-19').map((b) => [b.due, b.amount]), [['2026-12-04', 20000], ['2026-12-18', 20000]]);
+  assert.equal(B.billStatus(s, '2027-01').length, 3);
+  assert.equal(B.overview(s, '2027-01', '2026-12-19').billsTotal, 60000);
+});
+
+test('every paycheck (any income), fixed amount, same-day paychecks combine', () => {
+  const s = tithe({ frequency: 'payday', amount: 5000 });
+  // Jan: p1 on 1, 15, 29; p2 on 15 → three dates
+  assert.deepEqual(B.billStatus(s, '2027-01').map((b) => b.due), ['2027-01-01', '2027-01-15', '2027-01-29']);
+  const pct = tithe({ frequency: 'payday', percent: 10 });
+  assert.deepEqual(B.billStatus(pct, '2027-01').map((b) => b.amount), [20000, 30000, 20000]);
+});
+
+test('each occurrence is ticked off on its own', () => {
+  const s = tithe({ frequency: 'payday', incomeId: 'p1', percent: 10 }, {
+    transactions: [{ id: 'x', billId: 't', billPeriod: '2026-12', billDate: '2026-12-04', amount: 21000, date: '2026-12-04' }],
+  });
+  const st = B.billStatus(s, '2026-12', '2026-12-19');
+  assert.deepEqual(st.map((b) => [b.amount, !!b.paid]), [[21000, true], [20000, false]]);
+  assert.equal(B.overview(s, '2026-12', '2026-12-19').billsUnpaid, 20000);
+  // shows in Coming up only while unpaid
+  assert.deepEqual(B.upcoming(s, '2026-12-10', 10).filter((i) => i.kind === 'bill').map((i) => i.date), ['2026-12-18']);
+});
+
+test('every 2 weeks / every week from a start date', () => {
+  const s = tithe({ frequency: 'biweekly', anchorDate: '2026-12-06', amount: 3000 });
+  assert.deepEqual(B.billStatus(s, '2026-12').map((b) => b.due), ['2026-12-06', '2026-12-20']);
+  const w = tithe({ frequency: 'weekly', anchorDate: '2026-12-06', amount: 1000 });
+  assert.equal(B.billStatus(w, '2026-12').length, 4);
+});
+
+/* ---------- month wrap-up ---------- */
+
+test('month wrap-up: left over, rollover set aside, transfers to savings', () => {
+  const s = base({
+    categories: [
+      { id: 'g', name: 'Groceries', budget: 60000, startPeriod: '2026-10' },
+      { id: 'd', name: 'Dining', budget: 20000, startPeriod: '2026-10' },
+      { id: 'gift', name: 'Gifts', budget: 10000, rollover: true, startPeriod: '2026-10' },
+    ],
+    incomes: [{ id: 'p', name: 'Pay', amount: 300000, frequency: 'monthly', day: 1, weekendEarly: false }],
+    bills: [{ id: 'm', name: 'Mortgage', amount: 150000, dueDay: 1, startPeriod: '2026-10' }],
+    transactions: [
+      { id: 'a', categoryId: 'g', amount: 50000, date: '2026-11-03' },
+      { id: 'b', categoryId: 'd', amount: 25000, date: '2026-11-05' },
+      { id: 'c', categoryId: 'gift', amount: 2000, date: '2026-11-06' },
+    ],
+    transfers: [{ id: 's1', period: '2026-11', amount: 20000, date: '2026-12-01' }],
+  });
+  const w = B.monthWrap(s, '2026-11', '2026-12-19');
+  assert.equal(w.finished, true);
+  // 3000 − 1500 bills − (500 + 250) spent − 100 gifts set aside = 650
+  assert.equal(w.leftOver, 65000);
+  assert.equal(w.planned, 60000); // 3000 − 1500 − 900 budgeted
+  assert.equal(w.underBudget, 5000); // groceries +100, dining −50
+  assert.equal(w.planned + w.underBudget, w.leftOver);
+  assert.equal(w.canMove, 45000);
+  assert.deepEqual(w.cats.map((c) => [c.cat.id, c.under]), [['g', 10000], ['d', -5000]]);
+  assert.equal(B.monthWrap(s, '2026-12', '2026-12-19').finished, false);
+});
+
+test('today plan: days left, next payday, bills before it, per day', () => {
+  const s = base({
+    incomes: [{ id: 'p', name: 'Pay', amount: 300000, frequency: 'biweekly', anchorDate: '2026-12-04' }],
+    bills: [
+      { id: 'e', name: 'Electric', amount: 15000, dueDay: 20, startPeriod: '2026-10' },
+      { id: 'c', name: 'Car', amount: 40000, dueDay: 28, startPeriod: '2026-10' },
+    ],
+    transactions: [{ id: 'g1', categoryId: 'g', amount: 10000, date: '2026-12-02' }],
+  });
+  const t = B.todayPlan(s, '2026-12-19');
+  assert.equal(t.daysLeft, 13);
+  assert.equal(t.payday.date, '2027-01-01');
+  assert.equal(t.untilPay, 13);
+  assert.equal(t.horizon, '2026-12-31');
+  assert.deepEqual(t.dueSoon.map((i) => i.label), ['Electric', 'Car']);
+  assert.equal(t.leftToSpend, 50000);
+  assert.equal(t.perDay, Math.floor(50000 / 13));
+});

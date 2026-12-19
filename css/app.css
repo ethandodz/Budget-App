@@ -253,3 +253,12 @@ input[hidden] { display: none !important; }
 .chev { color: var(--muted); font-size: 20px; margin-left: -2px; }
 dialog { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; }
 .dform .actions { position: sticky; bottom: 0; background: var(--card); padding: 10px 0 12px; margin-bottom: -18px; flex-wrap: wrap; z-index: 1; }
+
+/* today line, month wrap-up */
+.today-line { margin: -4px 4px 10px; font-size: 0.92rem; color: var(--muted, #64748b); }
+.wrap-big { font-size: 2rem; font-weight: 700; margin-top: 4px; }
+.wrap .plan { margin: 10px 0; }
+.wrap h3 { font-size: 0.95rem; margin: 14px 0 4px; }
+.save-line { margin: 12px 0 10px; }
+.wrap-banner { display: flex; align-items: center; gap: 8px; }
+.wrap-banner .grow { flex: 1; }

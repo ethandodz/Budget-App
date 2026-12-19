@@ -77,6 +77,9 @@ function renderHome() {
   const byDue = B.cardMode(S()) === 'due';
   const needsSetup = !S().incomes.length || !S().categories.some((c) => c.budget);
   const np = B.nextPayday(S(), D.today());
+  const tp = isCur ? B.todayPlan(S()) : null;
+  const longToday = D.parse(D.today()).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  const monthWord = sd() === 1 ? D.periodLabel(key, 1).split(' ')[0] : 'this budget month';
 
   const setup = needsSetup
     ? `<section class="card setup">
@@ -147,9 +150,9 @@ function renderHome() {
       </li>`;
     }
     return `<li class="row ${b.paid ? 'paid' : ''}">
-      <button class="check ${b.paid ? 'on' : ''}" data-act="toggle-bill" data-id="${b.bill.id}" aria-label="${b.paid ? 'Mark unpaid' : 'Mark paid'}">${b.paid ? '✓' : ''}</button>
+      <button class="check ${b.paid ? 'on' : ''}" data-act="toggle-bill" data-id="${b.bill.id}"${b.repeat ? ` data-occ="${b.occ}"` : ''} aria-label="${b.paid ? 'Mark unpaid' : 'Mark paid'}">${b.paid ? '✓' : ''}</button>
       <div class="grow tap" ${b.bill.varies ? `data-act="bill-month" data-id="${b.bill.id}" data-period="${key}"` : `data-act="edit-bill" data-id="${b.bill.id}"`}><div>${esc(b.bill.name)}</div>
-        <div class="sub">${b.paid ? `Paid ${esc(D.short(b.paid.date))}${b.paid.accountId ? ` · ${esc(acctName(b.paid.accountId))}` : ''}` : `Due ${esc(D.short(b.due))}`}${b.estimated ? ' · <b>estimate</b>, tap to enter this month\'s bill' : b.entered && !b.paid ? ' · bill entered' : ''}</div></div>
+        <div class="sub">${b.paid ? `Paid ${esc(D.short(b.paid.date))}${b.paid.accountId ? ` · ${esc(acctName(b.paid.accountId))}` : ''}` : b.repeat ? `${esc(billWhen(b.bill, true))} · ${esc(D.short(b.due))}` : `Due ${esc(D.short(b.due))}`}${b.estimated ? ' · <b>estimate</b>, tap to enter this month\'s bill' : b.entered && !b.paid ? ' · bill entered' : ''}</div></div>
       <div class="amt">${b.estimated ? '≈ ' : ''}${money(b.amount)}</div>
     </li>`;
   });
@@ -181,11 +184,15 @@ function renderHome() {
   const payCount = ov.pay.length;
   view.innerHTML = `
     ${periodNav()}
+    ${isCur ? `<div class="today-line">📅 Today is <b>${esc(longToday)}</b> · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left in ${esc(monthWord)}</div>` : ''}
+    ${!isCur && key < currentPeriod() ? wrapCard(key) : ''}
+    ${isCur ? wrapBanner(key) : ''}
     <section class="card hero">
-      <div class="hero-label">Left to spend this month</div>
+      <div class="hero-label">Left to spend ${isCur ? 'this month' : key < currentPeriod() ? 'at the end of the month' : 'this month'}</div>
       <div class="hero-amt ${ov.leftToSpend < 0 ? 'neg' : ''}">${money(ov.leftToSpend)}</div>
       ${isCur && daysLeft > 0 ? `<div class="hero-sub">≈ ${money(Math.max(0, Math.floor(ov.leftToSpend / daysLeft)))}/day for ${daysLeft} more day${daysLeft === 1 ? '' : 's'}</div>` : ''}
       ${isCur && np ? `<div class="hero-pay">💵 Next payday <b>${esc(D.weekday(np.date))}</b>${np.date === D.today() ? ' (today!)' : ` · in ${D.daysBetween(D.today(), np.date)} day${D.daysBetween(D.today(), np.date) === 1 ? '' : 's'}`} · +${money(np.amount)}</div>` : ''}
+      ${tp && tp.dueSoon.length ? `<div class="hero-sub">Still to pay before ${tp.payday && tp.payday.date <= tp.end ? 'payday' : 'the month ends'}: <b>${money(tp.dueSoonTotal)}</b> · ${soonNames(tp.dueSoon)}</div>` : ''}
       <div class="stats">
         <div><span>${payCount ? `${payCount} paycheck${payCount === 1 ? '' : 's'}` : 'Income'}</span><b>${money(ov.income)}</b></div>
         <div><span>Bills</span><b>${money(ov.billsTotal)}</b></div>
@@ -432,18 +439,25 @@ function renderBills() {
   // Recent average, counting everything up to and including this month.
   const est = (b) => B.billEstimate(S(), b, B.billCard(S(), b) ? D.shiftPeriod(D.today().slice(0, 7), 1) : D.shiftPeriod(cur, 1));
   const varies = (b) => (b.varies ? ' · <b>amount varies</b>, average of recent months' : '');
+  // what it comes to in a month (repeating payments: this month's dates)
+  const perMonth = (b) => (repeats(b) ? billMonthTotal(b, cur) : b.varies ? est(b) : b.amount);
   const row = (b, sub) => `<li class="row tap" data-act="edit-bill" data-id="${b.id}">
-      <div class="date-chip">${esc(ordinal(b.dueDay))}</div>
+      <div class="date-chip">${repeats(b) ? '↻' : esc(ordinal(b.dueDay))}</div>
       <div class="grow"><div>${esc(b.name)}</div><div class="sub">${sub}</div></div>
-      <div class="amt">${b.varies ? `≈ ${money(est(b))}` : money(b.amount)}</div><span class="chev">›</span>
+      <div class="amt">${b.varies ? `≈ ${money(est(b))}` : billAmt(b)}</div><span class="chev">›</span>
     </li>`;
+  const bankSub = (b) => {
+    if (!repeats(b)) return `Due on the ${ordinal(b.dueDay)}${b.accountId ? ` · ${esc(acctName(b.accountId))}` : ''}${varies(b)} · tick off on Home when paid`;
+    const n = B.billStatus(S(), cur).filter((x) => x.bill.id === b.id).length;
+    return `${billWhen(b)} · ${n}× in ${esc(D.periodLabel(cur, sd()))} = <b>${money(perMonth(b))}</b> · tick each off on Home`;
+  };
   const bankHtml = bank.length
-    ? `<section class="card"><h2>Paid from the bank <small>${money(sum(bank, (b) => (b.varies ? est(b) : b.amount)))}/mo</small></h2>
-        <ul class="rows">${bank.map((b) => row(b, `Due on the ${ordinal(b.dueDay)}${b.accountId ? ` · ${esc(acctName(b.accountId))}` : ''}${varies(b)} · tick off on Home when paid`)).join('')}</ul></section>`
+    ? `<section class="card"><h2>Paid from the bank <small>${money(sum(bank, perMonth))} this month</small></h2>
+        <ul class="rows">${bank.map((b) => row(b, bankSub(b))).join('')}</ul></section>`
     : '';
   const cardHtml = [...byCard]
     .map(
-      ([card, list]) => `<section class="card"><h2>💳 Charged to ${esc(card.name)} <small>${money(sum(list, (b) => (b.varies ? est(b) : b.amount)))}/mo</small></h2>
+      ([card, list]) => `<section class="card"><h2>💳 Charged to ${esc(card.name)} <small>${money(sum(list, perMonth))}/mo</small></h2>
         <ul class="rows">${list.map((b) => row(b, `Charged on the ${ordinal(b.dueDay)}${varies(b)} · goes on the ${esc(card.name)} statement automatically`)).join('')}</ul>
         <button class="link" data-act="add-card-charge" data-id="${card.id}">+ Add another charge to ${esc(card.name)}</button></section>`,
     )
@@ -451,7 +465,7 @@ function renderBills() {
   view.innerHTML = `
     <p class="intro"><a class="link" href="#/">‹ Home</a></p>
     <section class="card plan">
-      <div class="plan-row total"><span>${bills.length} fixed payment${bills.length === 1 ? '' : 's'} a month</span><b>${money(sum(bills, (b) => b.amount))}</b></div>
+      <div class="plan-row total"><span>${bills.length} fixed payment${bills.length === 1 ? '' : 's'} · ${esc(D.periodLabel(cur, sd()))}</span><b>${money(sum(bills, perMonth))}</b></div>
       <p class="hint">Tap any payment to change its amount, day or how it's paid, or to delete it.</p>
     </section>
     ${bankHtml}${cardHtml}
@@ -582,8 +596,8 @@ function renderSettings() {
     .sort((a, b) => a.dueDay - b.dueDay)
     .map((b) => {
       const card = B.billCard(s, b);
-      const sub = card ? `💳 Charged to ${esc(card.name)} on the ${ordinal(b.dueDay)}` : `Due on the ${ordinal(b.dueDay)}${b.accountId ? ` · ${esc(acctName(b.accountId))}` : ''}`;
-      return `<li class="row tap" data-act="edit-bill" data-id="${b.id}"><div class="grow"><div>${esc(b.name)}</div><div class="sub">${sub}${b.varies ? ' · amount varies' : ''}</div></div><div class="amt">${b.varies ? '≈ ' : ''}${money(b.amount)}</div></li>`;
+      const sub = card ? `💳 Charged to ${esc(card.name)} on the ${ordinal(b.dueDay)}` : `${repeats(b) ? billWhen(b) : `Due on the ${ordinal(b.dueDay)}`}${b.accountId ? ` · ${esc(acctName(b.accountId))}` : ''}`;
+      return `<li class="row tap" data-act="edit-bill" data-id="${b.id}"><div class="grow"><div>${esc(b.name)}</div><div class="sub">${sub}${b.varies ? ' · amount varies' : ''}</div></div><div class="amt">${b.varies ? '≈ ' : ''}${billAmt(b)}</div></li>`;
     })
     .join('');
   const cats = B.categorySummaries(s, currentPeriod())
@@ -659,9 +673,9 @@ function renderSettings() {
     <section class="card plan">
       <h2>Plan for ${esc(D.periodLabel(currentPeriod(), sd()))}</h2>
       <div class="plan-row"><span>Paychecks this month (${totals.pay.length})</span><b>${money(totals.income)}</b></div>
-      <div class="plan-row"><span>− Fixed bills</span><b>${money(sum(s.bills, (b) => b.amount))}</b></div>
+      <div class="plan-row"><span>− Fixed bills</span><b>${money(totals.billsTotal)}</b></div>
       <div class="plan-row"><span>− Spending categories</span><b>${money(totals.budgetTotal)}</b></div>
-      <div class="plan-row total"><span>= Not planned yet</span><b class="${totals.income - sum(s.bills, (b) => b.amount) - totals.budgetTotal < 0 ? 'neg' : ''}">${money(totals.income - sum(s.bills, (b) => b.amount) - totals.budgetTotal)}</b></div>
+      <div class="plan-row total"><span>= Not planned yet</span><b class="${totals.unassigned < 0 ? 'neg' : ''}">${money(totals.unassigned)}</b></div>
       <p class="hint">Aim for $0 here: give every dollar a job — even if that job is a "Savings" category. Paid every two weeks? Two months a year have a third paycheck, which shows up here as extra.</p>
     </section>
     ${listSection('Paychecks', 'Each paycheck (take-home, after taxes) and how often it comes. The budget counts each check in the month it lands.', income, 'add-income', 'Add paycheck')}
@@ -683,6 +697,22 @@ function renderSettings() {
   view.querySelectorAll('[data-setting]').forEach((el) => el.addEventListener('change', () => onSetting(el)));
   document.getElementById('importfile').addEventListener('change', importBackup);
 }
+
+// Payments that come round more than once a month (or on paydays).
+const repeats = (b) => !b.cardId && (b.frequency || 'monthly') !== 'monthly';
+function billWhen(b, short = false) {
+  const f = b.frequency || 'monthly';
+  if (f === 'payday') {
+    const inc = b.incomeId && store.get('incomes', b.incomeId);
+    if (short) return `After ${inc ? inc.name : 'payday'}${b.percent ? ` (${b.percent}%)` : ''}`;
+    return `After each ${inc ? esc(inc.name) : 'paycheck'}${b.percent ? ` · ${b.percent}% of it` : ''}`;
+  }
+  if (f === 'biweekly') return 'Every 2 weeks';
+  if (f === 'weekly') return 'Every week';
+  return `Due on the ${ordinal(b.dueDay)}`;
+}
+const billAmt = (b) => (repeats(b) && b.frequency === 'payday' && b.percent ? `${b.percent}%` : money(b.amount));
+const billMonthTotal = (b, key = currentPeriod()) => sum(B.billStatus(S(), key).filter((x) => x.bill.id === b.id), (x) => x.amount);
 
 function ordinal(n) {
   const s = ['th', 'st', 'nd', 'rd'];
@@ -797,9 +827,9 @@ function fieldInner(f, val) {
     case 'color':
       return `<label for="${id}">${f.label}<input id="${id}" name="${f.name}" type="color" value="${esc(val || '#2563eb')}"></label>`;
     case 'date':
-      return `<label for="${id}">${f.label}<input id="${id}" name="${f.name}" type="date" value="${esc(val || '')}"></label>`;
+      return `<label for="${id}">${f.label}<input id="${id}" name="${f.name}" type="date" value="${esc(val || '')}">${hint}</label>`;
     default:
-      return `<label for="${id}">${f.label}<input id="${id}" name="${f.name}" value="${esc(val ?? '')}" ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''}>${hint}</label>`;
+      return `<label for="${id}">${f.label}<input id="${id}" name="${f.name}" value="${esc(val ?? '')}" ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''} ${f.inputmode ? `inputmode="${esc(f.inputmode)}"` : ''}>${hint}</label>`;
   }
 }
 
@@ -902,14 +932,41 @@ function editBill(id, preset = {}) {
   const cards = S().accounts.filter((a) => a.type === 'credit');
   const bank = S().accounts.filter((a) => a.type !== 'credit');
   const onCard = (v) => v.payWith && v.payWith !== 'bank';
-  const values = rec ? { ...rec, payWith: rec.cardId || 'bank' } : { dueDay: 1, payWith: 'bank', ...preset };
+  const freq = (v) => (onCard(v) ? 'monthly' : v.frequency || 'monthly');
+  const monthly = (v) => freq(v) === 'monthly';
+  const incomes = S().incomes;
+  const values = rec
+    ? { ...rec, payWith: rec.cardId || 'bank', frequency: rec.frequency || 'monthly', percent: rec.percent ? String(rec.percent) : '', anchorDate: rec.anchorDate || D.today() }
+    : { dueDay: 1, payWith: 'bank', frequency: 'monthly', anchorDate: D.today(), ...preset };
   openForm({
     title: rec ? 'Edit fixed payment' : 'Add fixed payment',
     values,
     fields: [
       { name: 'name', label: 'Name', placeholder: 'e.g. Mortgage, Netflix, Car insurance' },
-      { name: 'amount', label: 'Amount each month', type: 'money', hint: 'If it changes (electric, water, gas), enter a typical month.' },
-      { name: 'varies', label: 'Amount changes each month (electric, water, gas…)', type: 'checkbox', hint: 'The budget uses the average of the last 3 months until you enter this month\'s real bill.' },
+      {
+        name: 'frequency',
+        label: 'How often',
+        type: 'select',
+        showIf: (v) => !onCard(v),
+        options: [
+          { value: 'monthly', label: 'Once a month' },
+          { value: 'payday', label: 'After each paycheck (e.g. tithe, savings)' },
+          { value: 'biweekly', label: 'Every 2 weeks' },
+          { value: 'weekly', label: 'Every week' },
+        ],
+      },
+      {
+        name: 'incomeId',
+        label: 'After which paycheck?',
+        type: 'select',
+        showIf: (v) => freq(v) === 'payday',
+        options: [{ value: '', label: incomes.length > 1 ? 'Every paycheck (all of them)' : 'Every paycheck' }, ...incomes.map((i) => ({ value: i.id, label: `Only after ${i.name}` }))],
+        hint: incomes.length ? 'It\'s due on each payday, so it always matches your real paychecks — including months with a third paycheck.' : 'Add your paychecks in Setup first.',
+      },
+      { name: 'percent', label: 'Percent of the paycheck (optional)', placeholder: 'e.g. 10', inputmode: 'decimal', showIf: (v) => freq(v) === 'payday', hint: 'For a tithe of 10%, type 10 and leave the amount empty. Or leave this empty and enter a fixed amount.' },
+      { name: 'amount', label: 'Amount', type: 'money', hint: 'Monthly: a typical month if it changes. Repeating: the amount each time.' },
+      { name: 'varies', label: 'Amount changes each month (electric, water, gas…)', type: 'checkbox', showIf: monthly, hint: 'The budget uses the average of the last 3 months until you enter this month\'s real bill.' },
+      { name: 'anchorDate', label: 'Date of any one payment (past or next)', type: 'date', showIf: (v) => freq(v) === 'weekly' || freq(v) === 'biweekly', hint: 'The rest are worked out from this date.' },
       {
         name: 'payWith',
         label: 'How is it paid?',
@@ -917,22 +974,31 @@ function editBill(id, preset = {}) {
         options: [{ value: 'bank', label: 'I pay it (bank / checking)' }, ...cards.map((c) => ({ value: c.id, label: `Charged automatically to ${c.name}` }))],
         hint: cards.length ? 'Card charges go on the statement for the day they\'re charged — nothing to tick off.' : 'Add a credit card under Cards & accounts to set up automatic card charges.',
       },
-      { name: 'dueDay', label: 'Due on day of month', type: 'int', min: 1, max: 31, showIf: (v) => !onCard(v) },
+      { name: 'dueDay', label: 'Due on day of month', type: 'int', min: 1, max: 31, showIf: (v) => !onCard(v) && monthly(v) },
       { name: 'chargeDay', label: 'Charged to the card on day of month', type: 'int', min: 1, max: 31, showIf: onCard, hint: 'Check a past statement for the date it posts.' },
       { name: 'accountId', label: 'Usually paid from', type: 'select', showIf: (v) => !onCard(v), options: [{ value: '', label: '—' }, ...bank.map((a) => ({ value: a.id, label: a.name }))] },
     ],
     onSave: (v) => {
       if (!v.name) return 'Give it a name.';
-      if (v.amount === null || v.amount < 0) return 'Enter an amount.';
       const card = onCard(v);
-      const day = card ? v.chargeDay : v.dueDay;
+      const f = freq(v);
+      const pct = f === 'payday' && v.percent ? parseFloat(v.percent.replace('%', '').replace(',', '.')) : null;
+      if (pct !== null && !(pct > 0 && pct <= 100)) return 'Percent should be a number like 10.';
+      if (pct === null && (v.amount === null || v.amount < 0)) return 'Enter an amount.';
+      if (f === 'payday' && !incomes.length) return 'Add your paychecks in Setup first, so it knows when you get paid.';
+      if ((f === 'weekly' || f === 'biweekly') && !v.anchorDate) return 'Enter the date of one payment.';
+      const day = card ? v.chargeDay : f === 'monthly' ? v.dueDay : rec?.dueDay || 1;
       const e = dayErr(day, card ? 'Charge day' : 'Due day');
       if (e) return e;
       store.put('bills', {
         ...(rec || { startPeriod: currentPeriod() }),
         name: v.name,
-        amount: v.amount,
-        varies: !!v.varies,
+        amount: v.amount || 0,
+        varies: f === 'monthly' && !!v.varies,
+        frequency: f,
+        incomeId: f === 'payday' ? v.incomeId || null : null,
+        percent: pct,
+        anchorDate: f === 'weekly' || f === 'biweekly' ? v.anchorDate : null,
         dueDay: day,
         cardId: card ? v.payWith : null,
         accountId: card ? null : v.accountId || null,
@@ -977,6 +1043,96 @@ function billMonth(billId, key) {
   if (del) del.textContent = 'Use estimate';
   dlg.querySelector('.actions').insertAdjacentHTML('afterbegin', `<button type="button" class="btn" data-dlg="editbill">Edit payment</button>`);
   dlg.querySelector('[data-dlg="editbill"]').onclick = () => { dlg.close(); editBill(billId); };
+}
+
+// "Mortgage, Tithe ×2, Electric +1 more"
+function soonNames(items) {
+  const n = new Map();
+  for (const i of items) n.set(i.label, (n.get(i.label) || 0) + 1);
+  const names = [...n].map(([l, c]) => `${esc(l)}${c > 1 ? ` ×${c}` : ''}`);
+  return names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3} more` : '');
+}
+
+/* ---------- Month wrap-up & transfers to savings ---------- */
+
+function wrapCard(key) {
+  const w = B.monthWrap(S(), key);
+  const label = D.periodLabel(key, sd());
+  const line = (name, amt, sign) => `<div class="plan-row"><span>${name}</span><b>${sign}${money(Math.abs(amt))}</b></div>`;
+  const catRows = w.cats
+    .map((c) => `<li class="row"><div class="grow"><div>${esc(c.cat.name)}</div><div class="sub">Spent ${money(c.spent)} of ${money(c.budget)}</div></div>
+      <div class="amt ${c.under < 0 ? 'neg' : 'pos'}">${c.under < 0 ? `${money(-c.under)} over` : `${money(c.under)} under`}</div></li>`)
+    .join('');
+  const rollRows = w.rollover
+    .map((c) => `<li class="row"><div class="grow"><div>${esc(c.cat.name)} <span class="pill">rollover</span></div><div class="sub">Spent ${money(c.spent)} of ${money(c.budget)} · ${c.under >= 0 ? `${money(c.under)} stays in the category for later` : `${money(-c.under)} over comes out of next month`}</div></div></li>`)
+    .join('');
+  const tRows = w.transfers
+    .map((t) => `<li class="row tap" data-act="edit-transfer" data-id="${t.id}"><span class="check on">✓</span><div class="grow"><div>Moved to savings${t.note ? ` · ${esc(t.note)}` : ''}</div><div class="sub">${esc(D.short(t.date))}${t.who ? ` · ${esc(t.who)}` : ''}</div></div><div class="amt">${money(t.amount)}</div></li>`)
+    .join('');
+  const big = w.leftOver >= 0
+    ? `<div class="wrap-big pos">${money(w.leftOver)}</div><div class="hero-sub">${w.finished ? 'left over' : 'left over so far'} — ${w.leftOver > 0 ? 'under budget' : 'right on budget'}</div>`
+    : `<div class="wrap-big neg">${money(-w.leftOver)}</div><div class="hero-sub">${w.finished ? 'more went out than came in' : 'over so far'}</div>`;
+  return `<section class="card wrap">
+    <h2>${esc(label)} wrap-up${w.finished ? '' : ' <small>month not over yet</small>'}</h2>
+    ${big}
+    <div class="plan">
+      ${line(`Paychecks`, w.income, '+')}
+      ${line('Fixed payments', w.bills, '−')}
+      ${line('Spending', w.spending, '−')}
+      ${w.setAside ? line('Kept in rollover categories', w.setAside, '−') : ''}
+      <div class="plan-row total"><span>= Left over</span><b class="${w.leftOver < 0 ? 'neg' : ''}">${w.leftOver < 0 ? '−' : ''}${money(Math.abs(w.leftOver))}</b></div>
+    </div>
+    <p class="hint">That's ${money(Math.abs(w.planned))} ${w.planned >= 0 ? 'you never budgeted' : 'over-planned'} ${w.underBudget >= 0 ? `plus ${money(w.underBudget)} under budget in your categories` : `minus ${money(-w.underBudget)} over budget in your categories`}.</p>
+    ${catRows ? `<ul class="rows">${catRows}</ul>` : ''}
+    ${rollRows ? `<ul class="rows">${rollRows}</ul>` : ''}
+    ${tRows ? `<h3>Moved to savings</h3><ul class="rows">${tRows}</ul>` : ''}
+    ${w.leftOver > 0
+      ? `<p class="save-line">${w.moved ? 'You can still move' : 'You can move'} <b>${money(w.canMove)}</b> to savings${w.moved ? ` (${money(w.moved)} already moved)` : ''}.</p>
+         ${w.canMove > 0 ? `<button class="btn primary wide" data-act="add-transfer" data-period="${key}">Record a transfer to savings</button>` : ''}`
+      : '<p class="hint">Nothing left over to move to savings this month.</p>'}
+  </section>`;
+}
+
+// First 10 days of a month: a nudge about how last month went.
+function wrapBanner(key) {
+  const prev = D.shiftPeriod(key, -1);
+  const { start } = D.periodRange(key, sd());
+  if (D.daysBetween(start, D.today()) > 9 || localStorage.getItem(`budget-wrap-seen-${prev}`)) return '';
+  if (!S().incomes.length) return '';
+  const w = B.monthWrap(S(), prev);
+  if (w.transfers.length && !w.canMove) return '';
+  const label = D.periodLabel(prev, sd());
+  return `<section class="card wrap-banner">
+    <div class="grow tap" data-act="period" data-n="-1">
+      <div><b>${esc(label)} is done.</b> ${w.leftOver >= 0 ? `You finished <b class="pos">${money(w.leftOver)} under budget</b>.` : `You went <b class="neg">${money(-w.leftOver)} over</b>.`}</div>
+      <div class="sub">${w.canMove > 0 ? `${money(w.canMove)} could go to savings · ` : ''}See the wrap-up ›</div>
+    </div>
+    <button class="icon-btn" data-act="dismiss-wrap" data-period="${prev}" aria-label="Hide">×</button>
+  </section>`;
+}
+
+function editTransfer(id, key) {
+  const rec = id ? store.get('transfers', id) : null;
+  const k = rec ? rec.period : key;
+  const w = B.monthWrap(S(), k);
+  const { end } = D.periodRange(k, sd());
+  openForm({
+    title: `Savings from ${D.periodLabel(k, sd())}`,
+    saveLabel: rec ? 'Save' : 'Record transfer',
+    values: rec ? { ...rec } : { amount: w.canMove, date: D.today() < end ? end : D.today(), note: '' },
+    fields: [
+      { name: 'amount', label: 'Amount moved to savings', type: 'money', hint: rec ? '' : `${money(w.canMove)} was left over and not yet moved.` },
+      { name: 'date', label: 'Date', type: 'date' },
+      { name: 'note', label: 'Note (optional)', placeholder: 'e.g. Emergency fund, Vacation' },
+    ],
+    onSave: (v) => {
+      if (!v.amount || v.amount <= 0) return 'Enter the amount you moved.';
+      if (!v.date) return 'Enter the date.';
+      store.put('transfers', { ...(rec || { who: me() }), period: k, amount: v.amount, date: v.date, note: v.note });
+      if (!rec) toast(`${money(v.amount)} to savings recorded`);
+    },
+    onDelete: rec && (() => store.remove('transfers', rec.id)),
+  });
 }
 
 // Change (or reset) one month's amount of an automatic card charge.
@@ -1068,9 +1224,9 @@ function editAccount(id) {
   });
 }
 
-function toggleBill(billId) {
+function toggleBill(billId, occ) {
   const key = period();
-  const st = B.billStatus(S(), key).find((b) => b.bill.id === billId);
+  const st = B.billStatus(S(), key).find((b) => b.bill.id === billId && (!occ || b.occ === occ));
   if (!st) return;
   if (st.paid) {
     if (confirm(`Mark ${st.bill.name} as not paid?`)) store.remove('transactions', st.paid.id);
@@ -1079,9 +1235,9 @@ function toggleBill(billId) {
   const t = D.today();
   const { start, end } = D.periodRange(key, sd());
   openForm({
-    title: `Pay ${st.bill.name}`,
+    title: `Pay ${st.bill.name}${st.repeat ? ` · ${D.short(st.due)}` : ''}`,
     saveLabel: 'Mark paid',
-    values: { amount: st.amount, date: t >= start && t <= end ? t : st.due, accountId: st.bill.accountId || '' },
+    values: { amount: st.amount, date: st.repeat ? (t >= st.due && t <= end ? t : st.due) : t >= start && t <= end ? t : st.due, accountId: st.bill.accountId || '' },
     fields: [
       { name: 'amount', label: 'Amount paid', type: 'money' },
       { name: 'date', label: 'Date paid', type: 'date' },
@@ -1090,7 +1246,7 @@ function toggleBill(billId) {
     onSave: (v) => {
       if (v.amount === null || v.amount < 0) return 'Enter the amount.';
       if (!v.date) return 'Enter the date.';
-      store.put('transactions', { billId, billPeriod: key, categoryId: null, amount: v.amount, date: v.date, accountId: v.accountId || null, who: me(), note: '', createdAt: Date.now() });
+      store.put('transactions', { billId, billPeriod: key, ...(st.repeat ? { billDate: st.occ } : {}), categoryId: null, amount: v.amount, date: v.date, accountId: v.accountId || null, who: me(), note: '', createdAt: Date.now() });
       toast(`${st.bill.name} marked paid`);
     },
   });
@@ -1154,7 +1310,10 @@ document.addEventListener('click', async (e) => {
       case 'back': return history.length > 1 ? history.back() : go('#/');
       case 'cat-activity': ui.filter = { cat: id, acct: '', who: '' }; return go('#/activity');
       case 'edit-tx': return go(`#/edit/${id}`);
-      case 'toggle-bill': return toggleBill(id);
+      case 'toggle-bill': return toggleBill(id, el.dataset.occ);
+      case 'add-transfer': return editTransfer(null, el.dataset.period);
+      case 'edit-transfer': return editTransfer(id);
+      case 'dismiss-wrap': localStorage.setItem(`budget-wrap-seen-${el.dataset.period}`, '1'); return render();
       case 'adjust-charge': return adjustCharge(id, el.dataset.occ);
       case 'bill-month': return billMonth(id, el.dataset.period);
       case 'add-card-charge': return editBill(null, { payWith: id, dueDay: 1 });
@@ -1280,3 +1439,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 
 // exposed for debugging in the browser console
 window.budget = { store, B, D, uid };
+
+// Keep "today" right if the app stays open past midnight.
+{
+  let day = D.today();
+  const check = () => {
+    if (D.today() === day) return;
+    day = D.today();
+    ui.period = null;
+    render();
+  };
+  setInterval(check, 60 * 1000);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
+}
