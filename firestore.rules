@@ -1,0 +1,22 @@
+rules_version = '2';
+// Only people whose Google email is in a household's `members` list can
+// read or change that household's budget.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email != null; }
+    function email() { return request.auth.token.email.lower(); }
+    function isMember(hid) {
+      return signedIn() && email() in get(/databases/$(database)/documents/households/$(hid)).data.members;
+    }
+
+    match /households/{hid} {
+      allow create: if signedIn() && request.resource.data.members == [email()];
+      allow read, update: if signedIn() && email() in resource.data.members;
+      allow delete: if false;
+
+      match /records/{rid} {
+        allow read, write: if isMember(hid);
+      }
+    }
+  }
+}
