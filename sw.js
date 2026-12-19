@@ -1,6 +1,6 @@
 // Offline support: serve from the network when possible, fall back to cache.
 // Bump VERSION when you change app files so phones pick up the update.
-const VERSION = 'budget-v12';
+const VERSION = 'budget-v13';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS = [
   './js/dates.js',
   './js/store.js',
   './js/sync.js',
+  './js/trend.js',
   './js/util.js',
   './manifest.webmanifest',
   './icons/icon.svg',

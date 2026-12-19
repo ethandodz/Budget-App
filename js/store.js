@@ -4,7 +4,7 @@ import { uid } from './util.js';
 import * as D from './dates.js';
 
 const KEY = 'budget-app-data-v1';
-export const TYPES = ['categories', 'bills', 'accounts', 'incomes', 'transactions', 'statements', 'billAmounts', 'transfers'];
+export const TYPES = ['categories', 'bills', 'accounts', 'incomes', 'transactions', 'statements', 'billAmounts', 'transfers', 'payAmounts', 'deposits'];
 
 export function defaultSettings() {
   return { members: ['Me', 'Partner'], monthStartDay: 1, cardTiming: 'due' };
@@ -32,6 +32,8 @@ export function defaultState() {
     statements: [],
     billAmounts: [],
     transfers: [],
+    payAmounts: [],
+    deposits: [],
   };
 }
 

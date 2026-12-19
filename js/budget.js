@@ -46,9 +46,24 @@ export function paydaysBetween(inc, start, end) {
   return [...dates].sort().map((date) => ({ date, amount: inc.amount || 0, income: inc }));
 }
 
+export const payAmountId = (incomeId, date) => `${incomeId}_${date}`;
+
+// Paychecks between start and end. A paycheck whose real amount you entered
+// (overtime, a smaller check) uses that amount instead of the usual one.
 export function paychecks(state, start, end) {
-  return state.incomes.flatMap((i) => paydaysBetween(i, start, end)).sort((a, b) => a.date.localeCompare(b.date));
+  const fixed = new Map((state.payAmounts || []).map((a) => [a.id, a]));
+  return state.incomes
+    .flatMap((i) => paydaysBetween(i, start, end))
+    .map((p) => {
+      const o = fixed.get(payAmountId(p.income.id, p.date));
+      return o ? { ...p, amount: o.amount, usual: p.amount, adjusted: true } : { ...p, usual: p.amount, adjusted: false };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
+
+// One-off money in (bonus, refund, selling something) between two dates.
+export const depositsBetween = (state, start, end) =>
+  (state.deposits || []).filter((d) => d.date >= start && d.date <= end).sort((a, b) => a.date.localeCompare(b.date));
 
 export function nextPayday(state, todayStr) {
   const list = paychecks(state, todayStr, D.addDaysIso(todayStr, 62));
@@ -323,7 +338,8 @@ export function overview(state, key, todayStr = D.today()) {
   // categories; a typed-in statement balance that differs (purchases from
   // before you started tracking, interest, fees) is counted on top.
   const cardAdjust = byDue ? sum(cards, (c) => (c.balance === null ? 0 : c.balance - c.tracked)) : 0;
-  const income = sum(pay, (p) => p.amount);
+  const extra = depositsBetween(state, start, end);
+  const income = sum(pay, (p) => p.amount) + sum(extra, (d) => d.amount);
   const billsTotal = sum(bills, (b) => b.amount);
   const done = (b) => (b.card ? b.charged : !!b.paid);
   const budgetTotal = sum(cats, (c) => c.budget);
@@ -336,6 +352,7 @@ export function overview(state, key, todayStr = D.today()) {
     cats,
     bills,
     pay,
+    extra,
     cards,
     cardAdjust,
     income,
@@ -359,7 +376,7 @@ export function upcoming(state, todayStr, days = 31) {
   const cur = D.periodKeyFor(todayStr, sd);
   const items = [];
   for (const p of paychecks(state, todayStr, end)) {
-    items.push({ kind: 'pay', date: p.date, label: p.income.name, amount: p.amount });
+    items.push({ kind: 'pay', date: p.date, label: p.income.name, amount: p.amount, incomeId: p.income.id });
   }
   for (const key of [cur, D.shiftPeriod(cur, 1), D.shiftPeriod(cur, 2)]) {
     for (const b of billStatus(state, key, todayStr)) {
@@ -465,4 +482,104 @@ export function soFar(state, todayStr = D.today()) {
   }
   due.sort((a, b) => a.date.localeCompare(b.date));
   return { key, received, receivedTotal: sum(received, (p) => p.amount), pastDue: due, pastDueTotal: sum(due, (i) => i.amount) };
+}
+
+/* ---------- Money over time (checking cash flow) ----------
+ * A running total that starts at $0 on `start` (default Jan 1, 2027). It
+ * goes up with paychecks and extra income, and down with money that leaves
+ * checking: debit / cash purchases, bills you ticked off as paid (unless
+ * paid with a credit card), and credit card bills marked paid. Card
+ * purchases themselves don't count until the card is paid. Transfers to
+ * savings don't count (it's still your money); they're returned as markers.
+ * `projection` runs from today to the end of the budget month: scheduled
+ * paychecks, unpaid bills and card payments, and the rest of the spending
+ * budget spread evenly over the remaining days. */
+export const trendStart = (state) => state.settings.trendStart || '2027-01-01';
+
+export function cashFlow(state, todayStr = D.today(), start = trendStart(state)) {
+  const credit = new Set(state.accounts.filter((a) => a.type === 'credit').map((a) => a.id));
+  const fromChecking = (t) => !t.accountId || !credit.has(t.accountId);
+  const events = [];
+  const add = (date, amount, label, kind) => {
+    if (date >= start && date <= todayStr && amount) events.push({ date, amount, label, kind });
+  };
+  for (const p of paychecks(state, start, todayStr)) add(p.date, p.amount, p.income.name, 'pay');
+  for (const d of depositsBetween(state, start, todayStr)) add(d.date, d.amount, d.note || 'Extra income', 'extra');
+  const catName = new Map(state.categories.map((c) => [c.id, c.name]));
+  const billName = new Map(state.bills.map((b) => [b.id, b.name]));
+  for (const t of state.transactions) {
+    if (t.billOcc || !fromChecking(t)) continue; // automatic card charges / card purchases
+    if (t.billId) add(t.date, -t.amount, billName.get(t.billId) || 'Bill', 'bill');
+    else if (t.categoryId) add(t.date, -t.amount, t.note || catName.get(t.categoryId) || 'Spending', 'spend');
+  }
+  for (const rec of state.statements) {
+    const acct = state.accounts.find((a) => a.id === rec.accountId);
+    if (!rec.paid || !acct) continue;
+    const st = statementInfo(state, acct, rec.close);
+    add(rec.paidDate || st.due, -st.amount, `${acct.name} payment`, 'card');
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date));
+
+  // one point per day: the total at the end of that day
+  const days = [];
+  let total = 0;
+  let i = 0;
+  if (start <= todayStr) {
+    for (let d = start; d <= todayStr; d = D.addDaysIso(d, 1)) {
+      const today = [];
+      while (i < events.length && events[i].date === d) today.push(events[i++]);
+      total += sum(today, (e) => e.amount);
+      days.push({ date: d, total, events: today });
+    }
+  }
+
+  // where the rest of the budget month is likely to end up
+  const sd = startDay(state);
+  const key = D.periodKeyFor(todayStr, sd);
+  const { end } = D.periodRange(key, sd);
+  const projection = [];
+  if (start <= todayStr && todayStr < end) {
+    const tomorrow = D.addDaysIso(todayStr, 1);
+    const ahead = [];
+    for (const p of paychecks(state, tomorrow, end)) ahead.push({ date: p.date, amount: p.amount, label: p.income.name, kind: 'pay' });
+    for (const b of billStatus(state, key, todayStr)) {
+      if (b.card || b.paid || !b.due) continue;
+      ahead.push({ date: b.due < tomorrow ? tomorrow : b.due, amount: -b.amount, label: b.bill.name, kind: 'bill' });
+    }
+    for (const acct of state.accounts.filter((a) => a.type === 'credit')) {
+      for (const st of statementsDueIn(state, acct, key)) {
+        if (st.paid || st.amount <= 0) continue;
+        ahead.push({ date: st.due < tomorrow ? tomorrow : st.due, amount: -st.amount, label: `${acct.name} payment`, kind: 'card' });
+      }
+    }
+    const left = Math.max(0, overview(state, key, todayStr).leftToSpend);
+    const nDays = D.daysBetween(todayStr, end);
+    let t = total;
+    let spread = 0;
+    for (let n = 1, d = tomorrow; d <= end; n++, d = D.addDaysIso(d, 1)) {
+      const share = Math.round((left * n) / nDays) - spread; // even, and adds up exactly
+      spread += share;
+      const list = ahead.filter((e) => e.date === d);
+      t += sum(list, (e) => e.amount) - share;
+      projection.push({ date: d, total: t, events: list, spending: share });
+    }
+  }
+
+  const markers = (state.transfers || []).filter((x) => x.date >= start && x.date <= todayStr).map((x) => ({ date: x.date, amount: x.amount, note: x.note }));
+
+  // month by month (the table under the graph)
+  const months = new Map();
+  for (const e of events) {
+    const k = D.periodKeyFor(e.date, sd);
+    const m = months.get(k) || { key: k, in: 0, out: 0 };
+    if (e.amount > 0) m.in += e.amount;
+    else m.out -= e.amount;
+    months.set(k, m);
+  }
+  let run = 0;
+  const monthList = [...months.values()]
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map((m) => ((run += m.in - m.out), { ...m, net: m.in - m.out, total: run }));
+
+  return { start, today: todayStr, total, days, events, projection, projectedEnd: projection.length ? projection[projection.length - 1].total : total, end, markers, months: monthList };
 }

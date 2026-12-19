@@ -525,3 +525,69 @@ test('today plan: days left, next payday, bills before it, per day', () => {
   assert.equal(t.leftToSpend, 50000);
   assert.equal(t.perDay, Math.floor(50000 / 13));
 });
+
+/* ---------- money over time (checking cash flow) ---------- */
+
+const flowState = (over = {}) =>
+  base({
+    incomes: [{ id: 'p', name: 'Pay', amount: 250000, frequency: 'biweekly', anchorDate: '2027-01-08' }],
+    accounts: [
+      { id: 'chk', name: 'Checking', type: 'debit' },
+      { id: 'visa', name: 'Visa', type: 'credit', closingDay: 10, dueDay: 5 },
+    ],
+    bills: [{ id: 'm', name: 'Mortgage', amount: 200000, dueDay: 1, startPeriod: '2027-01' }],
+    settings: { members: ['A', 'B'], monthStartDay: 1, trendStart: '2027-01-01' },
+    ...over,
+  });
+
+test('cash flow: paychecks in, checking out, card purchases only when the card is paid', () => {
+  const s = flowState({
+    transactions: [
+      { id: '1', categoryId: 'g', amount: 5000, date: '2027-01-03', accountId: 'chk' }, // debit
+      { id: '2', categoryId: 'g', amount: 7000, date: '2027-01-04', accountId: 'visa' }, // card: not yet
+      { id: '3', categoryId: 'g', amount: -1000, date: '2027-01-06', accountId: 'chk' }, // refund to checking
+      { id: '4', billId: 'm', billPeriod: '2027-01', amount: 200000, date: '2027-01-02', accountId: 'chk' },
+      { id: 'old', categoryId: 'g', amount: 9999, date: '2026-12-30', accountId: 'chk' }, // before the start
+    ],
+    statements: [{ id: 'visa_2026-12-10', accountId: 'visa', close: '2026-12-10', balance: 30000, paid: true, paidDate: '2027-01-05' }],
+    transfers: [{ id: 'sv', period: '2027-01', amount: 50000, date: '2027-01-09' }],
+  });
+  const f = B.cashFlow(s, '2027-01-10');
+  assert.deepEqual(f.events.map((e) => [e.date, e.amount, e.kind]), [
+    ['2027-01-02', -200000, 'bill'],
+    ['2027-01-03', -5000, 'spend'],
+    ['2027-01-05', -30000, 'card'],
+    ['2027-01-06', 1000, 'spend'],
+    ['2027-01-08', 250000, 'pay'],
+  ]);
+  assert.equal(f.total, 250000 - 200000 - 5000 - 30000 + 1000);
+  assert.equal(f.days.length, 10);
+  assert.equal(f.days[0].total, 0);
+  assert.equal(f.days[1].total, -200000);
+  assert.deepEqual(f.markers.map((m) => m.amount), [50000]); // savings: a marker, not money out
+  assert.deepEqual(f.months.map((m) => [m.key, m.in, m.out, m.total]), [['2027-01', 251000, 235000, 16000]]);
+});
+
+test('cash flow: real paycheck amounts and extra income', () => {
+  const s = flowState({
+    payAmounts: [{ id: 'p_2027-01-08', incomeId: 'p', date: '2027-01-08', amount: 275000 }],
+    deposits: [{ id: 'd', date: '2027-01-09', amount: 12000, note: 'Sold bike' }],
+  });
+  const f = B.cashFlow(s, '2027-01-10');
+  assert.deepEqual(f.events.map((e) => [e.label, e.amount]), [['Pay', 275000], ['Sold bike', 12000]]);
+  // the budget month's income uses them too
+  assert.equal(B.overview(s, '2027-01', '2027-01-10').income, 275000 + 250000 + 12000);
+});
+
+test('cash flow: projection to the end of the month', () => {
+  const s = flowState({ categories: [{ id: 'g', name: 'Groceries', budget: 60000, startPeriod: '2027-01' }] });
+  const f = B.cashFlow(s, '2027-01-10');
+  assert.equal(f.projection[0].date, '2027-01-11');
+  assert.equal(f.projection.at(-1).date, '2027-01-31');
+  // today: +2500 paycheck. Ahead: mortgage (unticked, counted tomorrow), paycheck Jan 22, groceries 600 spread out
+  assert.equal(f.projectedEnd, 250000 - 200000 + 250000 - 60000);
+  assert.equal(sum0(f.projection.map((d) => d.spending)), 60000);
+  // nothing before the start date
+  assert.equal(B.cashFlow(s, '2026-12-19').days.length, 0);
+});
+const sum0 = (a) => a.reduce((x, y) => x + y, 0);

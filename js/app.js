@@ -3,6 +3,7 @@ import * as D from './dates.js';
 import * as B from './budget.js';
 import * as Sync from './sync.js';
 import { money, parseMoney, centsToInput, esc, uid, sum } from './util.js';
+import { drawTrend, sparkline } from './trend.js';
 
 const store = new Store();
 const view = document.getElementById('view');
@@ -101,7 +102,7 @@ function renderHome() {
     i.kind === 'pay' ? (i.date === D.today() ? 'Payday — today!' : 'Payday') : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement balance') : i.estimate ? 'Bill — estimate' : 'Bill';
   const sf = isCur ? B.soFar(S()) : null;
   const receivedLine = sf && sf.received.length
-    ? `<div class="sub flow">✓ Already received this month: <b class="pos">+${money(sf.receivedTotal)}</b> · ${sf.received.map((p) => `${esc(p.income.name)} ${esc(D.short(p.date))}`).join(', ')}</div>`
+    ? `<div class="sub flow">✓ Already received this month: <b class="pos">+${money(sf.receivedTotal)}</b> · ${sf.received.map((p) => `<button class="link" data-act="edit-paycheck" data-id="${p.income.id}" data-date="${p.date}">${esc(p.income.name)} ${esc(D.short(p.date))}${p.adjusted ? ' ✎' : ''}</button>`).join(', ')}</div>`
     : '';
   const pastDue = sf && sf.pastDue.length
     ? `<section class="card">
@@ -125,7 +126,7 @@ function renderHome() {
         ${up.length ? `<div class="sub flow">Still coming in <b class="pos">+${money(upIn)}</b> · going out <b>−${money(upOut)}</b></div>` : ''}
         <ul class="rows">${up
           .map(
-            (i) => `<li class="row ${i.kind === 'pay' ? 'payday' : ''}">
+            (i) => `<li class="row ${i.kind === 'pay' ? 'payday tap' : ''}"${i.kind === 'pay' ? ` data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : ''}>
               <div class="date-chip">${esc(D.short(i.date))}</div>
               <div class="grow"><div>${esc(i.label)}</div><div class="sub">${upSub(i)}</div></div>
               <div class="amt ${i.kind === 'pay' ? 'pos' : ''}">${i.kind === 'pay' ? money(i.amount, { sign: true }) : money(i.amount)}</div>
@@ -221,6 +222,7 @@ function renderHome() {
       </div>
     </section>
     ${setup}
+    ${isCur ? trendTile() : ''}
     ${isCur ? recentActivity() : ''}
     ${pastDue}
     ${upcoming}
@@ -589,7 +591,7 @@ function editStatement(accountId, close) {
 function toggleStatement(accountId, close) {
   const id = B.stmtId(accountId, close);
   const rec = store.get('statements', id);
-  store.put('statements', { ...(rec || { id, accountId, close }), paid: !rec?.paid });
+  store.put('statements', { ...(rec || { id, accountId, close }), paid: !rec?.paid, paidDate: rec?.paid ? null : D.today() });
 }
 
 /* ---------- Settings ---------- */
@@ -1081,13 +1083,154 @@ function markPastPaid() {
   for (const i of sf.pastDue) {
     if (i.kind === 'card') {
       const id = B.stmtId(i.acct.id, i.close);
-      store.put('statements', { ...(store.get('statements', id) || { id, accountId: i.acct.id, close: i.close }), paid: true });
+      store.put('statements', { ...(store.get('statements', id) || { id, accountId: i.acct.id, close: i.close }), paid: true, paidDate: i.date });
     } else {
       store.put('transactions', { billId: i.bill.id, billPeriod: sf.key, ...(i.occ ? { billDate: i.occ } : {}), categoryId: null, amount: i.amount, date: i.date, accountId: i.bill.accountId || null, who: me(), note: '', createdAt: Date.now() });
     }
   }
   toast('Marked as paid');
   render();
+}
+
+/* ---------- Money over time ---------- */
+
+const signed = (c) => (c > 0 ? `+${money(c)}` : c < 0 ? `−${money(-c)}` : money(0));
+// whole dollars for the narrow month table: "$2,800", "+$3,523", "−$291"
+const dollars = (c, sign = false) => `${c < 0 ? '−' : sign && c > 0 ? '+' : ''}$${Math.round(Math.abs(c) / 100).toLocaleString()}`;
+const monthShort = (key) => (sd() === 1 ? D.parse(`${key}-01`).toLocaleDateString(undefined, { month: 'short', year: '2-digit' }) : D.periodLabel(key, sd()));
+const startLabel = (d) => D.parse(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+function trendTile() {
+  const f = B.cashFlow(S());
+  if (!f.days.length) {
+    return `<a class="card trend-tile" href="#/trend"><div class="grow"><div class="hero-label">Money over time</div>
+      <div class="sub">Your graph of paychecks vs. money out of checking starts <b>${esc(startLabel(f.start))}</b> ›</div></div></a>`;
+  }
+  return `<a class="card trend-tile" href="#/trend">
+    <div class="grow"><div class="hero-label">Since ${esc(D.short(f.start))}</div>
+      <div class="trend-amt ${f.total < 0 ? 'neg' : 'pos'}">${f.total < 0 ? '▼' : '▲'} ${signed(f.total)}</div>
+      <div class="sub">${f.projection.length ? `Heading for ${signed(f.projectedEnd)} by ${esc(D.short(f.end))} · ` : ''}See graph ›</div></div>
+    ${sparkline(f.days.slice(-90), f.projection)}
+  </a>`;
+}
+
+function renderTrend() {
+  const f = B.cashFlow(S());
+  const range = ui.trendRange || 'ytd';
+  const today = D.today();
+  const from = {
+    '1m': D.addDaysIso(today, -30),
+    '3m': D.addDaysIso(today, -91),
+    ytd: `${today.slice(0, 4)}-01-01`,
+    all: f.start,
+  }[range];
+  const points = f.days.filter((d) => d.date >= from);
+  const shown = points.length ? points : f.days;
+  const ins = sum(f.events.filter((e) => e.amount > 0), (e) => e.amount);
+  const outs = -sum(f.events.filter((e) => e.amount < 0), (e) => e.amount);
+  const key = currentPeriod();
+  const { start, end } = D.periodRange(key, sd());
+  const pays = B.paychecks(S(), start, end);
+  const deps = B.depositsBetween(S(), start, end);
+  const chips = [['1m', '1M'], ['3m', '3M'], ['ytd', 'YTD'], ['all', 'All']]
+    .map(([k, l]) => `<button class="chip-btn ${k === range ? 'on' : ''}" data-act="trend-range" data-range="${k}">${l}</button>`)
+    .join('');
+  const monthRows = f.months
+    .slice()
+    .reverse()
+    .map((m) => `<tr><th scope="row">${esc(monthShort(m.key))}</th><td>${dollars(m.in)}</td><td>−${dollars(m.out)}</td><td class="${m.net < 0 ? 'neg' : 'pos'}">${dollars(m.net, true)}</td><td>${dollars(m.total, true)}</td></tr>`)
+    .join('');
+  view.innerHTML = `
+    <p class="intro"><a class="link" href="#/">‹ Home</a></p>
+    ${f.days.length
+      ? `<section class="card">
+      <div class="hero-label">Since ${esc(startLabel(f.start))}</div>
+      <div class="trend-big ${f.total < 0 ? 'neg' : 'pos'}">${f.total < 0 ? '▼' : '▲'} ${signed(f.total)}</div>
+      <div class="sub">In ${money(ins)} · out of checking ${money(outs)}${f.projection.length ? ` · heading for <b>${signed(f.projectedEnd)}</b> by ${esc(D.short(f.end))} (estimate)` : ''}</div>
+      <div class="chip-row">${chips}</div>
+      <div id="trend-chart"></div>
+      <p class="hint trend-key"><span class="k-solid"></span> what happened &nbsp; <span class="k-dot"></span> estimate to ${esc(D.short(f.end))} &nbsp; <span class="k-ring"></span> moved to savings (not counted)</p>
+    </section>`
+      : `<section class="card"><h2>Money over time</h2>
+      <p>Your graph starts on <b>${esc(startLabel(f.start))}</b>. From then on it starts at $0 and goes up with each paycheck and down with money that leaves checking, so you can see if you're making or losing money over time.</p></section>`}
+    ${monthRows
+      ? `<section class="card"><h2>Month by month</h2>
+      <table class="mtable"><thead><tr><th scope="col">Month</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">Net</th><th scope="col">Total</th></tr></thead><tbody>${monthRows}</tbody></table></section>`
+      : ''}
+    <section class="card">
+      <h2>Money in · ${esc(D.periodLabel(key, sd()))} <small>${money(sum(pays, (p) => p.amount) + sum(deps, (d) => d.amount))}</small></h2>
+      <p class="hint">Tap a paycheck to enter what actually landed in checking (overtime, a smaller check).</p>
+      <ul class="rows">${[...pays.map((p) => ({ date: p.date, html: `<li class="row tap" data-act="edit-paycheck" data-id="${p.income.id}" data-date="${p.date}">
+          <div class="date-chip">${esc(D.short(p.date))}</div><div class="grow"><div>${esc(p.income.name)}</div><div class="sub">${p.date > today ? 'Payday ahead' : 'Paycheck'}${p.adjusted ? ` · usually ${money(p.usual)}` : ''}</div></div>
+          <div class="amt pos">+${money(p.amount)}</div></li>` })),
+        ...deps.map((d) => ({ date: d.date, html: `<li class="row tap" data-act="edit-deposit" data-id="${d.id}">
+          <div class="date-chip">${esc(D.short(d.date))}</div><div class="grow"><div>${esc(d.note || 'Extra income')}</div><div class="sub">Extra income${d.who ? ` · ${esc(d.who)}` : ''}</div></div>
+          <div class="amt pos">+${money(d.amount)}</div></li>` }))]
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .map((r) => r.html)
+        .join('') || '<li class="empty">No paychecks this month.</li>'}</ul>
+      <button class="btn wide" data-act="add-deposit">+ Add extra income (bonus, refund, sold something)</button>
+    </section>
+    <section class="card">
+      <h2>What counts</h2>
+      <p class="hint"><b>Up:</b> paychecks and extra income. <b>Down:</b> money that leaves checking — debit and cash purchases, bills you tick off as paid, and credit card bills when you mark them paid. Card purchases count when the card gets paid, not when you buy. Moving money to savings doesn't count, since it's still your money.</p>
+      <p class="hint">Counting from <b>${esc(startLabel(f.start))}</b> · <button class="link" data-act="trend-start">change</button></p>
+    </section>`;
+  const box = document.getElementById('trend-chart');
+  if (box) drawTrend(box, { points: shown, proj: f.projection, markers: f.markers });
+}
+
+function editPaycheck(incomeId, date) {
+  const inc = store.get('incomes', incomeId);
+  if (!inc) return;
+  const id = B.payAmountId(incomeId, date);
+  const rec = store.get('payAmounts', id);
+  openForm({
+    title: `${inc.name} · ${D.weekday(date)}`,
+    saveLabel: 'Save',
+    values: { amount: rec ? rec.amount : inc.amount },
+    fields: [{ name: 'amount', label: 'Amount that landed in checking', type: 'money', hint: `Usually ${esc(money(inc.amount))}. This changes only this paycheck.` }],
+    onSave: (v) => {
+      if (v.amount === null || v.amount < 0) return 'Enter the amount.';
+      if (v.amount === inc.amount) return void (rec && store.remove('payAmounts', id));
+      store.put('payAmounts', { id, incomeId, date, amount: v.amount });
+    },
+    onDelete: rec ? () => store.remove('payAmounts', id) : null,
+  });
+  const del = dlg.querySelector('[data-dlg="del"]');
+  if (del) del.textContent = 'Use usual amount';
+}
+
+function editDeposit(id) {
+  const rec = id ? store.get('deposits', id) : null;
+  openForm({
+    title: rec ? 'Extra income' : 'Add extra income',
+    values: rec || { date: D.today(), note: '' },
+    fields: [
+      { name: 'amount', label: 'Amount', type: 'money' },
+      { name: 'date', label: 'Date it came in', type: 'date' },
+      { name: 'note', label: 'What was it?', placeholder: 'e.g. Bonus, tax refund, sold the bike' },
+    ],
+    onSave: (v) => {
+      if (!v.amount || v.amount <= 0) return 'Enter the amount.';
+      if (!v.date) return 'Enter the date.';
+      store.put('deposits', { ...(rec || { who: me() }), amount: v.amount, date: v.date, note: v.note });
+      if (!rec) toast(`+${money(v.amount)} added`);
+    },
+    onDelete: rec && (() => store.remove('deposits', rec.id)),
+  });
+}
+
+function editTrendStart() {
+  openForm({
+    title: 'Count money from',
+    values: { start: B.trendStart(S()) },
+    fields: [{ name: 'start', label: 'Start date', type: 'date', hint: 'The graph starts at $0 on this day.' }],
+    onSave: (v) => {
+      if (!v.start) return 'Pick a date.';
+      store.setSettings({ trendStart: v.start });
+    },
+  });
 }
 
 /* ---------- Month wrap-up & transfers to savings ---------- */
@@ -1349,6 +1492,11 @@ document.addEventListener('click', async (e) => {
       case 'edit-tx': return go(`#/edit/${id}`);
       case 'toggle-bill': return toggleBill(id, el.dataset.occ);
       case 'mark-past-paid': return markPastPaid();
+      case 'edit-paycheck': return editPaycheck(id, el.dataset.date);
+      case 'add-deposit': return editDeposit(null);
+      case 'edit-deposit': return editDeposit(id);
+      case 'trend-range': ui.trendRange = el.dataset.range; return render();
+      case 'trend-start': return editTrendStart();
       case 'add-transfer': return editTransfer(null, el.dataset.period);
       case 'edit-transfer': return editTransfer(id);
       case 'dismiss-wrap': localStorage.setItem(`budget-wrap-seen-${el.dataset.period}`, '1'); return render();
@@ -1435,7 +1583,7 @@ function render() {
   ui.pendingRender = false;
   const r = route();
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'edit' && a.dataset.route === 'add')));
-  const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', bills: 'Fixed payments' };
+  const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', bills: 'Fixed payments', trend: 'Money over time' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
@@ -1444,6 +1592,7 @@ function render() {
   else if (r.name === 'activity') renderActivity();
   else if (r.name === 'cards') renderCards();
   else if (r.name === 'bills') renderBills();
+  else if (r.name === 'trend') renderTrend();
   else if (r.name === 'settings') renderSettings();
   else renderHome();
 }

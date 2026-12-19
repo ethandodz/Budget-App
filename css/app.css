@@ -262,3 +262,53 @@ dialog { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior:
 .save-line { margin: 12px 0 10px; }
 .wrap-banner { display: flex; align-items: center; gap: 8px; }
 .wrap-banner .grow { flex: 1; }
+
+/* money over time */
+:root { --chart-pos: #15803d; --chart-neg: #dc2626; }
+@media (prefers-color-scheme: dark) { :root { --chart-pos: #2db862; --chart-neg: #e04248; } }
+.trend-tile { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; }
+.trend-tile .grow { flex: 1; min-width: 0; }
+.trend-amt { font-size: 1.5rem; font-weight: 700; margin: 2px 0; }
+.trend-big { font-size: 2.1rem; font-weight: 700; margin: 2px 0 4px; }
+.trend-amt.pos, .trend-big.pos { color: var(--pos); }
+.trend-amt.neg, .trend-big.neg { color: var(--neg); }
+.spark { flex: none; }
+.chip-row { display: flex; gap: 6px; margin: 12px 0 6px; }
+.chip-btn { border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.chip-btn.on { background: var(--text); color: var(--card); border-color: var(--text); }
+.trend { position: relative; margin: 0 -4px; outline: none; touch-action: pan-y; }
+.trend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.trend svg { display: block; overflow: visible; }
+.tl-grid { stroke: var(--line); stroke-width: 1; }
+.tl-zero { stroke: var(--muted); stroke-width: 1; opacity: 0.7; }
+.tl-axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.tl-axis0 { fill: var(--text); font-weight: 600; }
+.tl-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.tl-line.tl-pos { stroke: var(--chart-pos); }
+.tl-line.tl-neg { stroke: var(--chart-neg); }
+.tl-est { stroke-dasharray: 2 4; opacity: 0.85; }
+.tl-area { stroke: none; opacity: 0.1; }
+.tl-area.tl-pos { fill: var(--chart-pos); }
+.tl-area.tl-neg { fill: var(--chart-neg); }
+.tl-dot, .tl-focus { stroke: var(--card); stroke-width: 2; }
+.tl-dot.tl-pos, .tl-focus.tl-pos { fill: var(--chart-pos); }
+.tl-dot.tl-neg, .tl-focus.tl-neg { fill: var(--chart-neg); }
+.tl-mark { fill: var(--card); stroke: var(--muted); stroke-width: 2; }
+.tl-cross { stroke: var(--muted); stroke-width: 1; }
+.tl-hit { cursor: crosshair; }
+.tl-tip { position: absolute; top: -6px; transform: translateY(-100%); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 20px rgb(0 0 0 / 12%); pointer-events: none; min-width: 150px; max-width: 240px; z-index: 2; }
+.tl-tip-head { color: var(--muted); }
+.tl-tip-total { font-size: 16px; font-weight: 700; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+.tl-tip-row { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); }
+.tl-tip-row b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trend-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.trend-key span { display: inline-block; vertical-align: middle; }
+.k-solid { width: 16px; border-top: 2px solid var(--chart-pos); }
+.k-dot { width: 16px; border-top: 2px dotted var(--chart-pos); }
+.k-ring { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--muted); }
+.mtable { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mtable th, .mtable td { padding: 8px 4px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mtable th:first-child { text-align: left; font-weight: 500; }
+.mtable thead th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.mtable td.pos { color: var(--pos); }
+.mtable td.neg { color: var(--neg); }
