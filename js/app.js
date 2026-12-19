@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v28'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v29'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -215,8 +215,9 @@ function renderHome() {
     ${categoryTiles(ov, pace, { isCur, byDue })}
     ${!isPast ? inOutCard(key) : ''}
     ${fixed}
-    ${isCur || (preStart && key === first) ? trendTile() : ''}
+    ${cardsCard()}
     ${isCur ? recentActivity() : ''}
+    ${moreCard(isCur || (preStart && key === first))}
   `;
   view.querySelectorAll('details[data-fold]').forEach((d) => d.addEventListener('toggle', () => (ui.folds[d.dataset.fold] = d.open)));
 }
@@ -347,7 +348,7 @@ function recentActivity() {
       <div class="grow"><div><b>${esc(isMe ? 'You' : person)}</b> ${esc(what)}</div><div class="sub">${esc(ago(t.updatedAt || t.createdAt))}</div></div>
     </li>`;
   });
-  return `<section class="card"><h2>Recent activity</h2><ul class="rows">${rows.join('')}</ul></section>`;
+  return `<section class="card"><h2>Recent activity <a class="link" href="#/activity">See all ›</a></h2><ul class="rows">${rows.join('')}</ul></section>`;
 }
 
 /* ---------- Add / edit a transaction ---------- */
@@ -1387,8 +1388,9 @@ function inOutCard(key) {
       ? `<div class="sub flow">✓ Checking stays above ${t.min ? `your ${money(t.min)} minimum` : '$0'} · lowest <b>${bal(t.low.balance)}</b> on ${esc(D.short(t.low.date))}</div>`
       : '';
   const minLine = `<button class="link min-line" data-act="min-checking">${t.min ? `Always keep at least ${money(t.min)} in checking · change` : 'Set a minimum to always keep in checking'}</button>`;
-  return `<section class="card" id="inout">
-    <h2>Checking balance · ${esc(pName(key))}</h2>
+  const lowTxt = t.low.date ? `lowest ${bal(t.low.balance)} ${esc(D.short(t.low.date))}` : '';
+  const summary = `<span class="grow">Checking balance</span><small>${t.short ? `<b class="${t.negative ? 'neg' : 'warn'}">⚠️ ${lowTxt}</b>` : needStart ? '<b class="warn">enter your balance</b>' : lowTxt}${lowTxt ? ' · ' : ''}ends ${bal(t.end)}</small>`;
+  return fold('checking', summary, `<div id="inout">
     ${needStart ? `<p class="hint">Enter what's in checking on ${esc(D.short(start))}, before that day's paycheck, so these balances are real.</p>` : ''}
     ${alert}
     ${minLine}
@@ -1405,8 +1407,33 @@ function inOutCard(key) {
       <div class="plan-row total"><span>= Ends with <small class="muted">(carries into next ${pu()})</small></span><b class="${t.end < 0 ? 'neg' : ''}">${bal(t.end)}</b></div>
     </div>
     <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
-    <p class="hint">The right-hand number is what's left in checking after each line. It counts paychecks, bills, card bills, purchases you log on your debit card and transfers to savings. ${B.cardMode(S()) === 'due' ? `Card bills still adding up grow as you use the card.` : ''}</p>
-  </section>`;
+    <p class="hint">The right-hand number is what's left in checking after each line. It counts paychecks, bills, card bills, purchases you log on your debit card and transfers to savings. Card bills still adding up grow as you use the card.</p>
+  </div>`, needStart);
+}
+
+// Credit cards at a glance; tap for the Cards page
+function cardsCard() {
+  const credit = S().accounts.filter((a) => a.type === 'credit');
+  if (!credit.length) return '';
+  const t = D.today();
+  const rows = credit.map((a) => {
+    const info = B.cardInfo(S(), a, t);
+    const last = info.last;
+    const owed = !last || last.amount <= 0 ? 'no bill due' : last.paid ? `${money(last.amount)} bill paid` : last.due >= t ? `bill ${money(last.amount)} due ${esc(D.short(last.due))}` : `<b class="warn">bill ${money(last.amount)} was due ${esc(D.short(last.due))} · paid?</b>`;
+    return `<li class="row tap" data-act="go" data-href="#/cards"><span class="cdot charge"></span><div class="grow"><div>${esc(a.name)}</div><div class="sub">${owed} · this cycle ${money(info.current.amount)} so far</div></div><span class="chev">›</span></li>`;
+  });
+  return `<section class="card"><h2>Cards <a class="link" href="#/cards">Open ›</a></h2><ul class="rows">${rows.join('')}</ul></section>`;
+}
+
+// The rest of the app, one tap away from Home
+function moreCard(showTrend) {
+  const link = (href, icon, label, sub) => `<li class="row tap" data-act="go" data-href="${href}"><span class="tp-ic">${icon}</span><div class="grow"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div><span class="chev">›</span></li>`;
+  return `${showTrend ? trendTile() : ''}
+  <section class="card"><ul class="rows">
+    ${link('#/calendar/meeting', '🗓️', 'Weekly meeting', 'What happened so far and what\'s coming')}
+    ${link('#/calendar', '📅', 'Calendar', 'Paydays, bills and planned spending by day')}
+    ${link('#/activity', '🧾', 'All activity', 'Every purchase, payment and paycheck')}
+  </ul></section>`;
 }
 
 // The least you always want in checking
@@ -2249,8 +2276,14 @@ document.addEventListener('click', async (e) => {
       case 'add-on': return addOn(el.dataset.date, el.dataset.cat);
       case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount), el.dataset.date);
       case 'start-balance': return editStartBalance();
+      case 'go': return go(el.dataset.href);
       case 'min-checking': return editMinChecking();
-      case 'scroll-inout': e.preventDefault(); return document.getElementById('inout')?.scrollIntoView({ behavior: 'smooth' });
+      case 'scroll-inout': {
+        e.preventDefault();
+        ui.folds.checking = true;
+        render();
+        return document.getElementById('inout')?.scrollIntoView({ behavior: 'smooth' });
+      }
       case 'cal-goto': ui.calMonth = el.dataset.date.slice(0, 7); ui.calDay = el.dataset.date; return go('#/calendar');
       case 'trend-range': ui.trendRange = el.dataset.range; return render();
       case 'trend-start': return editTrendStart();
@@ -2342,12 +2375,13 @@ function render() {
   ui.pendingRender = false;
   const r = route();
   if (ui.updateReady && !dlg.open && r.name !== 'add' && r.name !== 'edit') return location.reload();
-  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name));
+  document.getElementById('back').hidden = r.name === 'home';
+  document.getElementById('gear').hidden = r.name !== 'home';
   const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', calendar: 'Calendar', bills: 'Fixed payments', trend: 'Money over time' };
-  document.getElementById('title').textContent = titles[r.name] || 'Budget';
+  document.getElementById('title').textContent = r.name === 'calendar' && r.id === 'meeting' ? 'Weekly meeting' : titles[r.name] || 'Budget';
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
-  document.getElementById('fab').hidden = !(r.name === 'home' || r.name === 'calendar');
+  document.getElementById('fab').hidden = !(r.name === 'home' || (r.name === 'calendar' && r.id !== 'meeting'));
   if (r.name === 'calendar') r.id === 'meeting' ? renderMeeting() : renderCalendar();
   else if (r.name === 'add') (r.id === 'income' ? renderIncome() : renderAdd(null, r.id?.startsWith('c:') ? decodeURIComponent(r.id.slice(2)) : null));
   else if (r.name === 'edit') renderAdd(r.id);

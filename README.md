@@ -196,3 +196,14 @@ the link on Home's checking card). Warnings then say when checking would go
 below that amount (orange below the minimum, red below $0), "Cover from
 savings" brings it back up to the minimum, and savings suggestions leave it in
 checking.
+
+## One page
+
+There's no tab bar: everything starts from Home. ⚙️ in the top corner opens
+Setup, and ‹ goes back from any other page. From Home:
+- the **+** button adds spending;
+- **Cards** lists each card's bill and current cycle (tap for the Cards page);
+- **Checking balance** is one line (lowest point and where it ends) that opens
+  for the full list; a warning shows at the top of Home if it'll run low;
+- the links at the bottom open the **Weekly meeting**, the **Calendar** and
+  **All activity**; tapping a category tile shows its purchases.

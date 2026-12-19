@@ -483,3 +483,16 @@ a.alert-link { text-decoration: none; }
 .row.low .date-chip { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .min-line { display: block; margin: 0 0 6px; font-size: 13px; }
 section.card > .btn.wide + .btn.wide { margin-top: 8px; }
+
+/* ===== One page: no tab bar ===== */
+body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.topbar { gap: 8px; }
+.topbar h1 { flex: 1; }
+.hdr-right { display: flex; align-items: center; gap: 12px; }
+.hdr-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: -6px; border: 0; background: none; color: var(--text); cursor: pointer; border-radius: 50%; }
+.hdr-btn[hidden] { display: none; }
+.hdr-btn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#back svg { width: 28px; height: 28px; }
+.fab { bottom: calc(20px + env(safe-area-inset-bottom)); }
+.row .chev { color: var(--muted); font-size: 20px; }
+.card h2 .link { float: right; font-size: 14px; font-weight: 600; }
