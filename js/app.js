@@ -54,6 +54,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
+const APP_VERSION = 'v21'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -886,7 +887,7 @@ function renderSettings() {
     ${listSection('Cards & accounts', 'For credit cards, enter the day the statement closes and the day the payment is due — the Cards tab uses them to show each bill.', accts, 'add-account', 'Add card or account')}
     <section class="card"><h2>Sync between phones</h2>${sync}</section>
     <section class="card">
-      <h2>Backup</h2>
+      <h2>Backup <small>app version ${APP_VERSION}</small></h2>
       <div class="inline">
         <button class="btn" data-act="export-json">Download backup</button>
         <button class="btn" data-act="export-csv">Export CSV</button>
@@ -1851,6 +1852,7 @@ function route() {
 function render() {
   ui.pendingRender = false;
   const r = route();
+  if (ui.updateReady && !dlg.open && r.name !== 'add' && r.name !== 'edit') return location.reload();
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'edit' && a.dataset.route === 'add')));
   const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', bills: 'Fixed payments', trend: 'Money over time' };
   document.getElementById('title').textContent = titles[r.name] || 'Budget';
@@ -1889,8 +1891,26 @@ document.addEventListener('focusout', () => setTimeout(() => !isEditing() && flu
 render();
 Sync.init(store, softRender);
 
+// Updates: check whenever the app comes back to the front (a home-screen app
+// can stay open for days), and reload once a new version has taken over.
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  navigator.serviceWorker
+    .register('./sw.js', { updateViaCache: 'none' })
+    .then((reg) => {
+      const check = () => reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
+      setInterval(check, 30 * 60 * 1000);
+    })
+    .catch(() => {});
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return void (hadController = true); // first install: nothing to refresh
+    if (dlg.open || route().name === 'add' || route().name === 'edit') {
+      ui.updateReady = true; // don't lose what someone is typing; reload when they leave
+      return;
+    }
+    location.reload();
+  });
 }
 
 // exposed for debugging in the browser console
