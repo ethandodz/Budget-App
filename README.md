@@ -27,6 +27,10 @@ The **Cards** tab shows each card's last statement (due date, Mark paid) and the
 
 **Payments after each paycheck, every 2 weeks or every week.** For a tithe, savings or anything tied to payday, add a fixed payment and choose **How often → After each paycheck**. Pick which paycheck (or every paycheck) and either a fixed amount or a **percent** (type 10 for 10%). It's due on each real payday, so months with a third paycheck get a third payment. **Every 2 weeks** and **Every week** work from the date of any one payment. Each one is ticked off on its own on Home.
 
+**Budget start date.** The budget starts on January 1, 2027 (change it in Setup → Budget starts). Earlier months are ignored: Home opens on the first month until it begins, you can't page back before it, rollover categories start fresh, and the money-over-time graph starts at $0 that day. Card purchases from before the start still count in the month their card bill is due, since that's when the money goes out.
+
+**Money in & out.** For upcoming months, Home lists every paycheck coming in and every bill and card bill going out, by date, and what's left in checking after bills.
+
 **Card balances from before you started.** After you type in a statement balance that's bigger than the purchases you logged, the app asks roughly which categories it was: type rough amounts, or tap **Split by budget**. Each part counts as one purchase in that category (so its budget shows as used), and the card bill stays the balance you typed. You can do it later from the "Card balances not itemized" line on Home or **Split into categories** on the Cards tab.
 
 **Starting in the middle of a month.** Bills and card payments whose due date has passed but aren't ticked off appear in an **Already due — paid?** card; tap **All of these are paid** if you paid them before you started. Paychecks you've already received this month are listed at the top of **Coming up**, which otherwise only shows today onward. A card statement balance you type in that's bigger than the purchases you logged is paid from income you haven't budgeted first, and only the rest reduces "Left to spend".

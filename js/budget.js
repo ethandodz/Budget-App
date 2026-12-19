@@ -176,8 +176,10 @@ export function categorySummaries(state, key) {
       const m = idx.get(cat.id) || new Map();
       const { spent, card } = m.get(key) || { spent: 0, card: 0 };
       let carry = 0;
-      if (cat.rollover && cat.startPeriod && cat.startPeriod < key) {
-        let p = cat.startPeriod;
+      // roll over from when the category was added, but never from before the budget's start
+      const from = cat.startPeriod && cat.startPeriod > firstPeriod(state) ? cat.startPeriod : firstPeriod(state);
+      if (cat.rollover && cat.startPeriod && from < key) {
+        let p = from;
         for (let i = 0; p < key && i < 240; i++, p = D.shiftPeriod(p, 1)) {
           carry += (cat.budget || 0) - (m.get(p)?.spent || 0);
         }
@@ -495,6 +497,33 @@ export function soFar(state, todayStr = D.today()) {
  * paychecks, unpaid bills and card payments, and the rest of the spending
  * budget spread evenly over the remaining days. */
 export const trendStart = (state) => state.settings.trendStart || '2027-01-01';
+// The budget month the app starts in; earlier months are ignored.
+export const firstPeriod = (state) => D.periodKeyFor(trendStart(state), startDay(state));
+
+/* Everything coming into and going out of checking in one budget month, by
+ * date: paychecks and extra income in; bills you pay and card bills out.
+ * (Automatic card charges are inside their card bills.) */
+export function monthInOut(state, key, todayStr = D.today()) {
+  const sd = startDay(state);
+  const { start, end } = D.periodRange(key, sd);
+  const items = [];
+  for (const p of paychecks(state, start, end)) items.push({ kind: 'pay', date: p.date, label: p.income.name, amount: p.amount, incomeId: p.income.id, done: p.date <= todayStr });
+  for (const d of depositsBetween(state, start, end)) items.push({ kind: 'extra', date: d.date, label: d.note || 'Extra income', amount: d.amount, id: d.id, done: d.date <= todayStr });
+  for (const b of billStatus(state, key, todayStr)) {
+    if (b.card || !b.due) continue;
+    items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: -b.amount, done: !!b.paid, estimate: b.estimated, billId: b.bill.id });
+  }
+  for (const acct of state.accounts.filter((a) => a.type === 'credit')) {
+    for (const st of statementsDueIn(state, acct, key)) {
+      if (st.amount <= 0) continue;
+      items.push({ kind: 'card', date: st.due, label: `${acct.name} bill`, amount: -st.amount, done: st.paid, estimate: st.close >= todayStr, acct, close: st.close });
+    }
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
+  const into = sum(items.filter((i) => i.amount > 0), (i) => i.amount);
+  const out = -sum(items.filter((i) => i.amount < 0), (i) => i.amount);
+  return { key, items, in: into, out, net: into - out };
+}
 
 export function cashFlow(state, todayStr = D.today(), start = trendStart(state)) {
   const credit = new Set(state.accounts.filter((a) => a.type === 'credit').map((a) => a.id));

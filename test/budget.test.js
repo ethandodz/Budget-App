@@ -7,7 +7,7 @@ import { normalize } from '../js/store.js';
 
 const base = (over = {}) =>
   normalize({
-    settings: { members: ['A', 'B'], monthStartDay: 1 },
+    settings: { members: ['A', 'B'], monthStartDay: 1, trendStart: '2026-01-01' },
     categories: [{ id: 'g', name: 'Groceries', budget: 60000, startPeriod: '2026-10' }],
     ...over,
   });
@@ -616,4 +616,31 @@ test('splitting a typed-in card balance into categories uses up their budgets', 
   assert.deepEqual(ov.cats.map((c) => [c.cat.id, c.spent]), [['d', 20000], ['g', 70000]]);
   assert.equal(B.statementGap(s, acct, '2026-12-10').gap, 80000); // gap is measured against what you logged yourself
   assert.equal(B.statementGap(s, acct, '2026-12-10').lumped, 80000);
+});
+
+test('budget start: rollover from the start month; January in & out', () => {
+  const s = normalize({
+    settings: { members: ['A', 'B'], monthStartDay: 1, trendStart: '2027-01-01' },
+    categories: [{ id: 'gift', name: 'Gifts', budget: 10000, rollover: true, startPeriod: '2026-11' }],
+    incomes: [{ id: 'p', name: 'Pay', amount: 250000, frequency: 'biweekly', anchorDate: '2027-01-01' }],
+    accounts: [{ id: 'visa', name: 'Visa', type: 'credit', closingDay: 28, dueDay: 22 }],
+    bills: [
+      { id: 'm', name: 'Mortgage', amount: 200000, dueDay: 1, startPeriod: '2026-12' },
+      { id: 'n', name: 'Netflix', amount: 1500, dueDay: 12, cardId: 'visa', startPeriod: '2026-12' },
+    ],
+    transactions: [{ id: 'd1', categoryId: 'gift', amount: 4000, date: '2026-12-05', accountId: 'visa' }],
+  });
+  assert.equal(B.firstPeriod(s), '2027-01');
+  // Nov/Dec are before the start: no carry into January
+  assert.equal(B.categorySummaries(s, '2027-01')[0].carry, 0);
+  assert.equal(B.categorySummaries(s, '2027-02')[0].carry, 10000 - 4000); // Dec card purchase counts in Jan (bill due Jan 22)
+  const io = B.monthInOut(s, '2027-01', '2026-12-19');
+  assert.deepEqual(io.items.map((i) => [i.date, i.label, i.amount]), [
+    ['2027-01-01', 'Pay', 250000],
+    ['2027-01-01', 'Mortgage', -200000],
+    ['2027-01-15', 'Pay', 250000],
+    ['2027-01-22', 'Visa bill', -(4000 + 1500)],
+    ['2027-01-29', 'Pay', 250000],
+  ]);
+  assert.equal(io.net, 750000 - 205500);
 });

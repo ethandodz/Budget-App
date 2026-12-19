@@ -319,3 +319,4 @@ dialog { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior:
 .split-row .grow { flex: 1; min-width: 0; }
 .split-row small { color: var(--muted); }
 .split-row input { width: 110px; flex: none; text-align: right; margin: 0; }
+.icon-btn:disabled { opacity: 0.3; cursor: default; }

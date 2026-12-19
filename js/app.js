@@ -19,7 +19,9 @@ const ui = {
 const S = () => store.state;
 const sd = () => S().settings.monthStartDay || 1;
 const currentPeriod = () => D.periodKeyFor(D.today(), sd());
-const period = () => ui.period || currentPeriod();
+// The month Home opens on: this month, or the budget's first month if it hasn't started yet.
+const homePeriod = () => (currentPeriod() < B.firstPeriod(S()) ? B.firstPeriod(S()) : currentPeriod());
+const period = () => ui.period || homePeriod();
 const catName = (id) => store.get('categories', id)?.name || 'Uncategorized';
 const acctName = (id) => store.get('accounts', id)?.name || '';
 const members = () => S().settings.members.filter(Boolean);
@@ -54,10 +56,11 @@ const go = (hash) => { location.hash = hash; };
 
 function periodNav() {
   const key = period();
-  const isCur = key === currentPeriod();
+  const atHome = key === homePeriod();
+  const atFirst = key <= B.firstPeriod(S());
   return `<div class="period-nav">
-    <button class="icon-btn" data-act="period" data-n="-1" aria-label="Previous month">‹</button>
-    <div class="period-label">${esc(D.periodLabel(key, sd()))}${isCur ? '' : ' <button class="link" data-act="period" data-n="0">today</button>'}</div>
+    <button class="icon-btn" data-act="period" data-n="-1" aria-label="Previous month" ${atFirst ? 'disabled' : ''}>‹</button>
+    <div class="period-label">${esc(D.periodLabel(key, sd()))}${atHome ? '' : ' <button class="link" data-act="period" data-n="0">today</button>'}</div>
     <button class="icon-btn" data-act="period" data-n="1" aria-label="Next month">›</button>
   </div>`;
 }
@@ -79,6 +82,9 @@ function renderHome() {
   const needsSetup = !S().incomes.length || !S().categories.some((c) => c.budget);
   const np = B.nextPayday(S(), D.today());
   const tp = isCur ? B.todayPlan(S()) : null;
+  const first = B.firstPeriod(S());
+  const preStart = currentPeriod() < first;
+  const startsIn = D.daysBetween(D.today(), B.trendStart(S()));
   const longToday = D.parse(D.today()).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   const monthWord = sd() === 1 ? D.periodLabel(key, 1).split(' ')[0] : 'this budget month';
 
@@ -100,7 +106,7 @@ function renderHome() {
   const upOut = sum(up.filter((i) => i.kind !== 'pay'), (i) => i.amount);
   const upSub = (i) =>
     i.kind === 'pay' ? (i.date === D.today() ? 'Payday — today!' : 'Payday') : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement balance') : i.estimate ? 'Bill — estimate' : 'Bill';
-  const sf = isCur ? B.soFar(S()) : null;
+  const sf = isCur && !preStart ? B.soFar(S()) : null;
   const receivedLine = sf && sf.received.length
     ? `<div class="sub flow">✓ Already received this month: <b class="pos">+${money(sf.receivedTotal)}</b> · ${sf.received.map((p) => `<button class="link" data-act="edit-paycheck" data-id="${p.income.id}" data-date="${p.date}">${esc(p.income.name)} ${esc(D.short(p.date))}${p.adjusted ? ' ✎' : ''}</button>`).join(', ')}</div>`
     : '';
@@ -206,8 +212,9 @@ function renderHome() {
   view.innerHTML = `
     ${periodNav()}
     ${isCur ? `<div class="today-line">📅 Today is <b>${esc(longToday)}</b> · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left in ${esc(monthWord)}</div>` : ''}
+    ${preStart && key === first ? `<div class="today-line">📅 Today is <b>${esc(longToday)}</b> · your budget starts <b>${esc(D.short(B.trendStart(S())))}</b>, in ${startsIn} day${startsIn === 1 ? '' : 's'}. Here's ${esc(D.periodLabel(first, sd()))}.</div>` : ''}
     ${!isCur && key < currentPeriod() ? wrapCard(key) : ''}
-    ${isCur ? wrapBanner(key) : ''}
+    ${isCur && D.shiftPeriod(key, -1) >= first ? wrapBanner(key) : ''}
     <section class="card hero">
       <div class="hero-label">Left to spend ${isCur ? 'this month' : key < currentPeriod() ? 'at the end of the month' : 'this month'}</div>
       <div class="hero-amt ${ov.leftToSpend < 0 ? 'neg' : ''}">${money(ov.leftToSpend)}</div>
@@ -222,10 +229,11 @@ function renderHome() {
       </div>
     </section>
     ${setup}
-    ${isCur ? trendTile() : ''}
+    ${isCur || (preStart && key === first) ? trendTile() : ''}
     ${isCur ? recentActivity() : ''}
     ${pastDue}
     ${upcoming}
+    ${!isCur && key > currentPeriod() ? inOutCard(key, ov) : ''}
     <section class="card">
       <h2>Spending <small>${money(ov.catSpent)} spent</small></h2>
       <ul class="cats">${cats || '<li class="empty">No categories yet.</li>'}${adjustRow}</ul>
@@ -712,7 +720,7 @@ function renderSettings() {
       (a) => `<li class="row tap" data-act="edit-account" data-id="${a.id}"><div class="grow"><div>${esc(a.name)}</div><div class="sub">${a.type === 'credit' ? `Credit · closes on the ${ordinal(a.closingDay)}, due the ${ordinal(a.dueDay)}` : a.type === 'cash' ? 'Cash' : 'Debit / checking'}</div></div></li>`,
     )
     .join('');
-  const totals = B.overview(s, currentPeriod());
+  const totals = B.overview(s, homePeriod());
 
   let sync;
   if (!st.configured) {
@@ -772,8 +780,13 @@ function renderSettings() {
       </label>
       <p class="hint"><b>Bill is due</b>: what you put on a card this month becomes a fixed payment in the month you pay it, so you plan with money you've actually been paid. <b>I buy</b>: spending counts right away.</p>
     </section>
+    <section class="card">
+      <h2>Budget starts</h2>
+      <p class="hint">Months before this are ignored, and the money-over-time graph starts at $0 on this day.</p>
+      <button class="btn wide" data-act="trend-start">${esc(D.parse(B.trendStart(S())).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }))} · change</button>
+    </section>
     <section class="card plan">
-      <h2>Plan for ${esc(D.periodLabel(currentPeriod(), sd()))}</h2>
+      <h2>Plan for ${esc(D.periodLabel(homePeriod(), sd()))}</h2>
       <div class="plan-row"><span>Paychecks this month (${totals.pay.length})</span><b>${money(totals.income)}</b></div>
       <div class="plan-row"><span>− Fixed bills</span><b>${money(totals.billsTotal)}</b></div>
       <div class="plan-row"><span>− Spending categories</span><b>${money(totals.budgetTotal)}</b></div>
@@ -1171,6 +1184,33 @@ function markPastPaid() {
   render();
 }
 
+// Everything coming in and going out of checking in a future month.
+function inOutCard(key, ov) {
+  const io = B.monthInOut(S(), key);
+  if (!io.items.length) return '';
+  const sub = (i) =>
+    i.kind === 'pay' ? 'Payday' : i.kind === 'extra' ? 'Extra income' : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement closed') : i.estimate ? 'Bill — estimate' : 'Bill';
+  const act = (i) =>
+    i.kind === 'pay' ? `data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : i.kind === 'extra' ? `data-act="edit-deposit" data-id="${i.id}"` : i.kind === 'card' ? `data-act="edit-stmt" data-id="${i.acct.id}" data-close="${i.close}"` : `data-act="edit-bill" data-id="${i.billId}"`;
+  const budget = ov.budgetTotal;
+  // card bills are partly spending already counted in the categories (pay-when-due)
+  return `<section class="card">
+    <h2>Money in &amp; out · ${esc(D.periodLabel(key, sd()).split(' ')[0])} <small>in ${money(io.in)} · out ${money(io.out)}</small></h2>
+    <ul class="rows">${io.items
+      .map((i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''}" ${act(i)}>
+        <div class="date-chip">${esc(D.short(i.date))}</div>
+        <div class="grow"><div>${esc(i.label)}</div><div class="sub">${sub(i)}</div></div>
+        <div class="amt ${i.amount > 0 ? 'pos' : ''}">${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}</div></li>`)
+      .join('')}</ul>
+    <div class="plan">
+      <div class="plan-row"><span>Coming in</span><b>+${money(io.in)}</b></div>
+      <div class="plan-row"><span>Bills &amp; card bills</span><b>−${money(io.out)}</b></div>
+      <div class="plan-row total"><span>= Left after bills</span><b class="${io.net < 0 ? 'neg' : ''}">${io.net < 0 ? '−' : ''}${money(Math.abs(io.net))}</b></div>
+    </div>
+    <p class="hint">That's what's left in checking for spending with your debit card and for savings. Card bills still adding up will grow as you use the card. ${B.cardMode(S()) === 'due' ? 'Purchases you make on a card this month mostly show up in next month\'s card bills.' : ''}</p>
+  </section>`;
+}
+
 /* ---------- Money over time ---------- */
 
 const signed = (c) => (c > 0 ? `+${money(c)}` : c < 0 ? `−${money(-c)}` : money(0));
@@ -1302,12 +1342,13 @@ function editDeposit(id) {
 
 function editTrendStart() {
   openForm({
-    title: 'Count money from',
+    title: 'Budget starts on',
     values: { start: B.trendStart(S()) },
-    fields: [{ name: 'start', label: 'Start date', type: 'date', hint: 'The graph starts at $0 on this day.' }],
+    fields: [{ name: 'start', label: 'Start date', type: 'date', hint: 'Earlier months are ignored, and the money-over-time graph starts at $0 on this day.' }],
     onSave: (v) => {
       if (!v.start) return 'Pick a date.';
       store.setSettings({ trendStart: v.start });
+      ui.period = null;
     },
   });
 }
@@ -1563,7 +1604,8 @@ document.addEventListener('click', async (e) => {
       case 'period': {
         const n = Number(el.dataset.n);
         ui.period = n === 0 ? null : D.shiftPeriod(period(), n);
-        if (ui.period === currentPeriod()) ui.period = null;
+        if (ui.period && ui.period < B.firstPeriod(S())) ui.period = B.firstPeriod(S());
+        if (ui.period === homePeriod()) ui.period = null;
         return render();
       }
       case 'back': return history.length > 1 ? history.back() : go('#/');
