@@ -54,7 +54,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v21'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v22'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -1277,9 +1277,9 @@ function inOutCard(key, ov) {
   const io = B.monthInOut(S(), key);
   if (!io.items.length) return '';
   const sub = (i) =>
-    i.kind === 'pay' ? 'Payday' : i.kind === 'extra' ? 'Extra income' : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement closed') : i.estimate ? 'Bill — estimate' : 'Bill';
+    i.kind === 'pay' ? 'Payday' : i.kind === 'extra' ? 'Extra income' : i.kind === 'savings' ? 'Moved from savings' : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement closed') : i.estimate ? 'Bill — estimate' : 'Bill';
   const act = (i) =>
-    i.kind === 'pay' ? `data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : i.kind === 'extra' ? `data-act="edit-deposit" data-id="${i.id}"` : i.kind === 'card' ? `data-act="edit-stmt" data-id="${i.acct.id}" data-close="${i.close}"` : `data-act="edit-bill" data-id="${i.billId}"`;
+    i.kind === 'pay' ? `data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : i.kind === 'extra' || i.kind === 'savings' ? `data-act="edit-deposit" data-id="${i.id}"` : i.kind === 'card' ? `data-act="edit-stmt" data-id="${i.acct.id}" data-close="${i.close}"` : `data-act="edit-bill" data-id="${i.billId}"`;
   const budget = ov.budgetTotal;
   // card bills are partly spending already counted in the categories (pay-when-due)
   return `<section class="card">
@@ -1295,6 +1295,7 @@ function inOutCard(key, ov) {
       <div class="plan-row"><span>Bills &amp; card bills</span><b>−${money(io.out)}</b></div>
       <div class="plan-row total"><span>= Left after bills</span><b class="${io.net < 0 ? 'neg' : ''}">${io.net < 0 ? '−' : ''}${money(Math.abs(io.net))}</b></div>
     </div>
+    ${io.net < 0 ? `<button class="btn primary wide" data-act="cover-savings" data-key="${key}" data-amount="${-io.net}">Cover ${money(-io.net)} from savings</button>` : ''}
     <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
     <p class="hint">That's what's left in checking for spending with your debit card and for savings. Card bills still adding up will grow as you use the card. ${B.cardMode(S()) === 'due' ? 'Purchases you make on a card this month mostly show up in next month\'s card bills.' : ''}</p>
   </section>`;
@@ -1308,7 +1309,7 @@ function addSwitch(on) {
   </div>`;
 }
 
-const INCOME_KINDS = ['Bonus', 'Tax refund', 'Gift', 'Sold something', 'Reimbursement', 'Other'];
+const INCOME_KINDS = ['Bonus', 'Tax refund', 'Gift', 'Sold something', 'Reimbursement', 'From savings', 'Other'];
 
 // Add extra income: bonus, tax refund, gift cash… (paychecks come in on their own)
 function renderIncome() {
@@ -1341,9 +1342,12 @@ function renderIncome() {
     const early = key < B.firstPeriod(S());
     document.getElementById('inchint').innerHTML = early
       ? `That's before your budget starts (${esc(D.short(B.trendStart(S())))}), so it won't count.`
+      : form.kind.value === 'From savings'
+      ? `Counts as money in for <b>${esc(D.periodLabel(key, sd()))}</b> so its bills are covered. It isn't earnings, so your money-over-time graph leaves it out.`
       : `Counts as income in <b>${esc(D.periodLabel(key, sd()))}</b>: it adds to that month's unplanned money and to your money-over-time graph.`;
   };
   form.date.addEventListener('change', hint);
+  form.addEventListener('change', (e) => e.target.name === 'kind' && hint());
   hint();
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -1484,6 +1488,29 @@ function editDeposit(id) {
       if (!rec) toast(`+${money(v.amount)} added`);
     },
     onDelete: rec && (() => store.remove('deposits', rec.id)),
+  });
+}
+
+// Move money from savings into checking to cover a month that comes up short.
+function coverFromSavings(key, amount) {
+  const { start, end } = D.periodRange(key, sd());
+  const t = D.today();
+  openForm({
+    title: `Cover ${D.periodLabel(key, sd()).split(' ')[0]} from savings`,
+    saveLabel: 'Save',
+    values: { amount, date: t < start ? start : t > end ? end : t, note: '' },
+    fields: [
+      { name: 'amount', label: 'Amount moved from savings to checking', type: 'money', hint: `${money(amount)} covers the bills. Move more if you also want it for debit-card spending.` },
+      { name: 'date', label: 'Date', type: 'date' },
+      { name: 'note', label: 'Note (optional)', placeholder: 'e.g. From emergency fund' },
+    ],
+    onSave: (v) => {
+      if (!v.amount || v.amount <= 0) return 'Enter the amount.';
+      if (!v.date) return 'Enter the date.';
+      const note = String(v.note || '').trim();
+      store.put('deposits', { amount: v.amount, date: v.date, kind: 'From savings', note: note ? `From savings · ${note}` : 'From savings', who: me() });
+      toast(`+${money(v.amount)} from savings added`);
+    },
   });
 }
 
@@ -1763,6 +1790,7 @@ document.addEventListener('click', async (e) => {
       case 'edit-paycheck': return editPaycheck(id, el.dataset.date);
       case 'add-deposit': return editDeposit(null);
       case 'edit-deposit': return editDeposit(id);
+      case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount));
       case 'trend-range': ui.trendRange = el.dataset.range; return render();
       case 'trend-start': return editTrendStart();
       case 'add-transfer': return editTransfer(null, el.dataset.period);

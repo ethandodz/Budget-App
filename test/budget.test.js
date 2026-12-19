@@ -673,3 +673,14 @@ test('category pace: over, spending fast, doing well', () => {
   // future month: nothing spent, no judgement
   assert.deepEqual(B.categoryPace(s, '2027-03', '2027-01-15').good, []);
 });
+
+test('money from savings covers the month but is not earnings on the graph', () => {
+  const s = flowState({
+    deposits: [{ id: 'sv', date: '2027-01-09', amount: 50000, kind: 'From savings', note: 'From savings' }],
+  });
+  assert.equal(B.overview(s, '2027-01', '2027-01-10').income, 250000 + 250000 + 50000);
+  assert.ok(!B.cashFlow(s, '2027-01-10').events.some((e) => e.label === 'From savings'));
+  const io = B.monthInOut(s, '2027-01', '2027-01-10');
+  assert.equal(io.items.find((i) => i.id === 'sv').kind, 'savings');
+  assert.equal(io.in, 250000 + 250000 + 50000);
+});

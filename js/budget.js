@@ -62,6 +62,11 @@ export function paychecks(state, start, end) {
 }
 
 // One-off money in (bonus, refund, selling something) between two dates.
+// Money moved from savings into checking (to cover a short month). It counts
+// as money in for that month's budget, but it isn't earnings, so the
+// money-over-time graph leaves it out.
+export const isFromSavings = (d) => d.kind === 'From savings';
+
 export const depositsBetween = (state, start, end) =>
   (state.deposits || []).filter((d) => d.date >= start && d.date <= end).sort((a, b) => a.date.localeCompare(b.date));
 
@@ -506,7 +511,7 @@ export function monthInOut(state, key, todayStr = D.today()) {
   const { start, end } = D.periodRange(key, sd);
   const items = [];
   for (const p of paychecks(state, start, end)) items.push({ kind: 'pay', date: p.date, label: p.income.name, amount: p.amount, incomeId: p.income.id, done: p.date <= todayStr });
-  for (const d of depositsBetween(state, start, end)) items.push({ kind: 'extra', date: d.date, label: d.note || 'Extra income', amount: d.amount, id: d.id, done: d.date <= todayStr });
+  for (const d of depositsBetween(state, start, end)) items.push({ kind: isFromSavings(d) ? 'savings' : 'extra', date: d.date, label: d.note || 'Extra income', amount: d.amount, id: d.id, done: d.date <= todayStr });
   for (const b of billStatus(state, key, todayStr)) {
     if (b.card || !b.due) continue;
     items.push({ kind: 'bill', date: b.due, label: b.bill.name, amount: -b.amount, done: !!b.paid, estimate: b.estimated, billId: b.bill.id });
@@ -531,7 +536,7 @@ export function cashFlow(state, todayStr = D.today(), start = trendStart(state))
     if (date >= start && date <= todayStr && amount) events.push({ date, amount, label, kind });
   };
   for (const p of paychecks(state, start, todayStr)) add(p.date, p.amount, p.income.name, 'pay');
-  for (const d of depositsBetween(state, start, todayStr)) add(d.date, d.amount, d.note || 'Extra income', 'extra');
+  for (const d of depositsBetween(state, start, todayStr)) if (!isFromSavings(d)) add(d.date, d.amount, d.note || 'Extra income', 'extra');
   const catName = new Map(state.categories.map((c) => [c.id, c.name]));
   const billName = new Map(state.bills.map((b) => [b.id, b.name]));
   for (const t of state.transactions) {
