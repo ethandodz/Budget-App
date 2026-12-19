@@ -889,3 +889,48 @@ export function periodSwitch(state, toPay, anchor) {
   }
   return { settings, puts, removes };
 }
+
+/* ---------- Checking balance through a budget period ----------
+ * Starts from what was in checking when the budget started
+ * (settings.startBalance), carries over from period to period, and goes up
+ * with paychecks and down with bills, card bills, debit-card spending and
+ * transfers to savings, each on its date. Shows the lowest point, so you
+ * know ahead of time if bills will come out before the next paycheck. */
+export const startBalance = (state) => state.settings.startBalance || 0;
+export const hasStartBalance = (state) => state.settings.startBalance !== undefined && state.settings.startBalance !== null;
+
+function checkingRows(state, key, todayStr) {
+  const { start, end } = D.periodRange(key, startDay(state));
+  const notChecking = new Set(state.accounts.filter((a) => a.type === 'credit' || a.type === 'cash').map((a) => a.id));
+  const rows = monthInOut(state, key, todayStr).items.map((i) => ({ ...i }));
+  const spend = new Map();
+  for (const t of state.transactions) {
+    if (t.billId || !t.categoryId || t.date < start || t.date > end || (t.accountId && notChecking.has(t.accountId))) continue;
+    spend.set(t.date, (spend.get(t.date) || 0) + t.amount);
+  }
+  for (const [date, amount] of spend) rows.push({ kind: 'spend', date, label: 'Debit card spending', amount: -amount, done: true });
+  for (const x of state.transfers || []) {
+    if (x.date >= start && x.date <= end) rows.push({ kind: 'transfer', date: x.date, label: x.note ? `To savings · ${x.note}` : 'Moved to savings', amount: -x.amount, id: x.id, done: x.date <= todayStr });
+  }
+  // same day: money in first, then payments
+  return rows.sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
+}
+
+export function checkingTimeline(state, key, todayStr = D.today()) {
+  const first = firstPeriod(state);
+  let open = startBalance(state);
+  for (let k = first, i = 0; k < key && i < 400; k = D.shiftPeriod(k, 1), i++) open += sum(checkingRows(state, k, todayStr), (r) => r.amount);
+  let bal = open;
+  let low = { date: null, balance: open };
+  let below = open < 0 ? D.periodRange(key, startDay(state)).start : null; // first day it's under $0
+  const rows = checkingRows(state, key, todayStr).map((r) => {
+    bal += r.amount;
+    if (bal < 0 && !below) below = r.date;
+    if (bal < low.balance) low = { date: r.date, balance: bal, label: r.label };
+    return { ...r, balance: bal };
+  });
+  const short = low.balance < 0 ? -low.balance : 0;
+  // the paycheck that brings it back up
+  const nextPay = short ? rows.find((r) => r.kind === 'pay' && r.date > low.date) || null : null;
+  return { key, open, rows, end: bal, low, short, below: short ? below : null, nextPay, isFirst: key === first };
+}

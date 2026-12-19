@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v25'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v26'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -204,12 +204,16 @@ function renderHome() {
     ${isPast ? wrapCard(key) : ''}
     ${isCur && D.shiftPeriod(key, -1) >= first ? wrapBanner(key) : ''}
     ${heroCard(key, ov, { isCur, isPast, daysLeft, np, tp })}
+    ${(() => {
+      if (isPast) return '';
+      const tl = B.checkingTimeline(S(), key);
+      return tl.short ? `<a class="alert alert-link" href="#/" data-act="scroll-inout">⚠️ Checking goes below $0 on ${esc(D.short(tl.below))} (down to <b>−${money(tl.short)}</b>)${tl.nextPay ? ` before your ${esc(D.short(tl.nextPay.date))} paycheck` : ''}. <u>See why</u></a>` : '';
+    })()}
     ${setup}
     ${pastDue}
     ${howDoing(pace, { isCur, isPast })}
     ${categoryTiles(ov, pace, { isCur, byDue })}
-    ${upcoming}
-    ${!isCur && key > currentPeriod() ? inOutCard(key, ov) : ''}
+    ${!isPast ? inOutCard(key) : ''}
     ${fixed}
     ${isCur || (preStart && key === first) ? trendTile() : ''}
     ${isCur ? recentActivity() : ''}
@@ -1345,33 +1349,72 @@ function markPastPaid() {
 }
 
 // Everything coming in and going out of checking in a future month.
-function inOutCard(key, ov) {
-  const io = B.monthInOut(S(), key);
-  if (!io.items.length) return '';
+function inOutCard(key) {
+  const t = B.checkingTimeline(S(), key);
+  if (!t.rows.length && !t.open) return '';
+  const today = D.today();
+  const { start } = D.periodRange(key, sd());
+  const bal = (c) => `${c < 0 ? '−' : ''}${money(Math.abs(c))}`;
   const sub = (i) =>
-    i.kind === 'pay' ? 'Payday' : i.kind === 'extra' ? 'Extra income' : i.kind === 'savings' ? 'Moved from savings' : i.kind === 'card' ? (i.estimate ? 'Card bill — still adding up' : 'Card bill — statement closed') : i.estimate ? 'Bill — estimate' : 'Bill';
+    i.kind === 'pay' ? 'Payday' : i.kind === 'extra' ? 'Extra income' : i.kind === 'savings' ? 'Moved from savings' : i.kind === 'spend' ? 'Logged purchases from checking' : i.kind === 'transfer' ? 'Transfer to savings'
+    : i.kind === 'card' ? (i.done ? 'Card bill · paid' : i.estimate ? 'Card bill · still adding up' : 'Card bill · statement closed') : i.done ? 'Bill · paid' : i.estimate ? 'Bill · estimate' : 'Bill';
   const act = (i) =>
-    i.kind === 'pay' ? `data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"` : i.kind === 'extra' || i.kind === 'savings' ? `data-act="edit-deposit" data-id="${i.id}"` : i.kind === 'card' ? `data-act="edit-stmt" data-id="${i.acct.id}" data-close="${i.close}"` : `data-act="edit-bill" data-id="${i.billId}"`;
-  const budget = ov.budgetTotal;
-  // card bills are partly spending already counted in the categories (pay-when-due)
-  return `<section class="card">
-    <h2>Money in &amp; out · ${esc(pName(key))} <small>in ${money(io.in)} · out ${money(io.out)}</small></h2>
-    <ul class="rows">${io.items
-      .map((i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''}" ${act(i)}>
+    i.kind === 'pay' ? `data-act="edit-paycheck" data-id="${i.incomeId}" data-date="${i.date}"`
+    : i.kind === 'extra' || i.kind === 'savings' ? `data-act="edit-deposit" data-id="${i.id}"`
+    : i.kind === 'card' ? `data-act="edit-stmt" data-id="${i.acct.id}" data-close="${i.close}"`
+    : i.kind === 'bill' ? `data-act="edit-bill" data-id="${i.billId}"`
+    : i.kind === 'transfer' ? `data-act="edit-transfer" data-id="${i.id}"`
+    : `data-act="cal-goto" data-date="${i.date}"`;
+  const into = sum(t.rows.filter((r) => r.amount > 0), (r) => r.amount);
+  const out = -sum(t.rows.filter((r) => r.amount < 0), (r) => r.amount);
+  const needStart = t.isFirst && !B.hasStartBalance(S());
+  const openRow = `<li class="row tap" ${t.isFirst ? 'data-act="start-balance"' : `data-act="period" data-n="-1"`}>
+      <div class="date-chip">${esc(D.short(start))}</div>
+      <div class="grow"><div>${t.isFirst ? 'In checking at the start' : `Carried over from last ${pu()}`}</div><div class="sub">${t.isFirst ? (needStart ? '<b class="warn">Tap to enter what\'s in checking</b>' : 'Tap to change') : `What was left in checking`}</div></div>
+      <div class="amts"><div class="amt">${bal(t.open)}</div></div></li>`;
+  const alert = t.short
+    ? `<div class="alert">
+        <div><b>⚠️ Checking runs short.</b> It goes below $0 on <b>${esc(D.short(t.below))}</b>${t.low.date !== t.below ? ` and gets down to <b class="neg">${bal(t.low.balance)}</b> on ${esc(D.short(t.low.date))}` : ` (<b class="neg">${bal(t.low.balance)}</b>)`}${t.nextPay ? `, before your ${esc(D.short(t.nextPay.date))} paycheck` : ''}. Move ${money(t.short)} from savings by ${esc(D.short(t.below))}, or pay something later.</div>
+        <button class="btn primary wide" data-act="cover-savings" data-key="${key}" data-amount="${t.short}" data-date="${t.below}">Cover ${money(t.short)} from savings</button>
+      </div>`
+    : t.low.date
+      ? `<div class="sub flow">✓ Checking stays above $0 · lowest <b>${bal(t.low.balance)}</b> on ${esc(D.short(t.low.date))}</div>`
+      : '';
+  return `<section class="card" id="inout">
+    <h2>Checking balance · ${esc(pName(key))}</h2>
+    ${needStart ? `<p class="hint">Enter what's in checking on ${esc(D.short(start))}, before that day's paycheck, so these balances are real.</p>` : ''}
+    ${alert}
+    <ul class="rows">${openRow}${t.rows
+      .map((i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''} ${i.balance < 0 ? 'short' : ''} ${i.date < today ? 'past' : ''}" ${act(i)}>
         <div class="date-chip">${esc(D.short(i.date))}</div>
         <div class="grow"><div>${esc(i.label)}</div><div class="sub">${sub(i)}</div></div>
-        <div class="amt ${i.amount > 0 ? 'pos' : ''}">${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}</div></li>`)
+        <div class="amts"><div class="amt ${i.amount > 0 ? 'pos' : ''}">${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}</div><div class="bal ${i.balance < 0 ? 'neg' : ''}">${bal(i.balance)}</div></div></li>`)
       .join('')}</ul>
     <div class="plan">
-      <div class="plan-row"><span>Coming in</span><b>+${money(io.in)}</b></div>
-      <div class="plan-row"><span>Bills &amp; card bills</span><b>−${money(io.out)}</b></div>
-      <div class="plan-row total"><span>= Left after bills</span><b class="${io.net < 0 ? 'neg' : ''}">${io.net < 0 ? '−' : ''}${money(Math.abs(io.net))}</b></div>
+      <div class="plan-row"><span>Starts with</span><b>${bal(t.open)}</b></div>
+      <div class="plan-row"><span>Coming in</span><b class="pos">+${money(into)}</b></div>
+      <div class="plan-row"><span>Going out</span><b>−${money(out)}</b></div>
+      <div class="plan-row total"><span>= Ends with <small class="muted">(carries into next ${pu()})</small></span><b class="${t.end < 0 ? 'neg' : ''}">${bal(t.end)}</b></div>
     </div>
-    ${io.net < 0 ? `<button class="btn primary wide" data-act="cover-savings" data-key="${key}" data-amount="${-io.net}">Cover ${money(-io.net)} from savings</button>` : ''}
     <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
-    <p class="hint">That's what's left in checking for spending with your debit card and for savings. Card bills still adding up will grow as you use the card. ${B.cardMode(S()) === 'due' ? 'Purchases you make on a card now mostly show up in next ' + pu() + '\'s card bills.' : ''}</p>
+    <p class="hint">The right-hand number is what's left in checking after each line. It counts paychecks, bills, card bills, purchases you log on your debit card and transfers to savings. ${B.cardMode(S()) === 'due' ? `Card bills still adding up grow as you use the card.` : ''}</p>
   </section>`;
 }
+
+// What was in checking when the budget started
+function editStartBalance() {
+  const d = B.trendStart(S());
+  openForm({
+    title: 'In checking at the start',
+    values: { amount: B.hasStartBalance(S()) ? B.startBalance(S()) : null },
+    fields: [{ name: 'amount', label: `Checking balance on ${D.short(d)}`, type: 'money', hint: 'What your checking account has that morning, before that day\'s paycheck lands. Each period after that starts with what the one before ended with.' }],
+    onSave: (v) => {
+      if (v.amount === null) return 'Enter the balance (0 is fine).';
+      store.setSettings({ startBalance: v.amount });
+    },
+  });
+}
+
 
 // "Spending | Income" switch at the top of the + screen
 function addSwitch(on) {
@@ -1656,7 +1699,8 @@ function renderMeeting() {
 
   // talking points
   const talk = [];
-  if (m.net < 0) talk.push(`<li class="row tap" data-act="cover-savings" data-key="${key}" data-amount="${-m.net}"><span class="tp-ic">⚠️</span><div class="grow"><div>${esc(Mname)} comes up <b class="neg">${money(-m.net)}</b> short</div><div class="sub">Paychecks don't cover the bills. Tap to cover it from savings.</div></div></li>`);
+  const tl = B.checkingTimeline(S(), key, today);
+  if (tl.short) talk.push(`<li class="row tap" data-act="cover-savings" data-key="${key}" data-amount="${tl.short}" data-date="${tl.below}"><span class="tp-ic">⚠️</span><div class="grow"><div>Checking goes below $0 on ${esc(D.short(tl.below))} (down to <b class="neg">−${money(tl.short)}</b>)</div><div class="sub">${tl.nextPay ? `Before the ${esc(D.short(tl.nextPay.date))} paycheck. ` : ''}Tap to cover it from savings, or plan to pay something later.</div></div></li>`);
   for (const i of m.pastDue) talk.push(`<li class="row"><span class="tp-ic">⏰</span><div class="grow"><div>${esc(i.label)} isn't ticked off</div><div class="sub">Was due ${esc(D.short(i.date))} · ${money(-i.amount)}</div></div></li>`);
   for (const c of m.over) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🔴</span><div class="grow"><div>${esc(c.cat.name)} is <b class="neg">${money(-c.remaining)} over</b></div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)}</div></div></li>`);
   for (const c of m.fast) talk.push(`<li class="row tap" data-act="cat-activity" data-id="${c.cat.id}"><span class="tp-ic">🟠</span><div class="grow"><div>${esc(c.cat.name)} is going fast</div><div class="sub">Spent ${money(c.spent)} of ${money(c.available)} · ${money(c.remaining)} left for ${m.daysLeft} days</div></div></li>`);
@@ -1847,15 +1891,16 @@ function editDeposit(id) {
 }
 
 // Move money from savings into checking to cover a month that comes up short.
-function coverFromSavings(key, amount) {
-  const { start, end } = D.periodRange(key, sd());
+function coverFromSavings(key, amount, by) {
+  const { start } = D.periodRange(key, sd());
+  const end = by || D.periodRange(key, sd()).end;
   const t = D.today();
   openForm({
     title: `Cover ${payMode() ? 'this pay period' : pName(key)} from savings`,
     saveLabel: 'Save',
     values: { amount, date: t < start ? start : t > end ? end : t, note: '' },
     fields: [
-      { name: 'amount', label: 'Amount moved from savings to checking', type: 'money', hint: `${money(amount)} covers the bills. Move more if you also want it for debit-card spending.` },
+      { name: 'amount', label: 'Amount moved from savings to checking', type: 'money', hint: `${money(amount)} keeps checking at $0 or above${by ? `. Move it by ${D.short(by)}` : ''}. Move more if you want some cushion.` },
       { name: 'date', label: 'Date', type: 'date' },
       { name: 'note', label: 'Note (optional)', placeholder: 'e.g. From emergency fund' },
     ],
@@ -2152,7 +2197,10 @@ document.addEventListener('click', async (e) => {
       case 'edit-plan': return editPlan(id, el.dataset.date);
       case 'plan-day': return planDay(id, el.dataset.date);
       case 'add-on': return addOn(el.dataset.date, el.dataset.cat);
-      case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount));
+      case 'cover-savings': return coverFromSavings(el.dataset.key, Number(el.dataset.amount), el.dataset.date);
+      case 'start-balance': return editStartBalance();
+      case 'scroll-inout': e.preventDefault(); return document.getElementById('inout')?.scrollIntoView({ behavior: 'smooth' });
+      case 'cal-goto': ui.calMonth = el.dataset.date.slice(0, 7); ui.calDay = el.dataset.date; return go('#/calendar');
       case 'trend-range': ui.trendRange = el.dataset.range; return render();
       case 'trend-start': return editTrendStart();
       case 'add-transfer': return editTransfer(null, el.dataset.period);

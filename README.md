@@ -162,3 +162,16 @@ paychecks (with pay every 2 weeks), e.g. Dec 24 – Jan 20, Jan 21 – Feb 17, �
 - Card purchases count in the period their card bill is due.
 - The Calendar tab still shows calendar months.
 - Switching back to calendar months reverses the amounts (× 13 ÷ 12).
+
+## Checking balance (will we run short before payday?)
+
+Home's **Checking balance** card lists every paycheck, bill, card bill, debit-card
+purchase and transfer to savings in the budget period by date, with what's left
+in checking after each one. It starts with what was in checking when the budget
+started (tap the first line to enter it), and each period after that starts with
+what the one before ended with.
+
+If the balance would go below $0 (for example the mortgage and a card bill both
+due before the next paycheck), Home and the weekly meeting warn you ahead of
+time: when it goes below $0, how low it gets and which paycheck brings it back
+up, with a button to cover the gap from savings.

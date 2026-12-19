@@ -780,3 +780,29 @@ test('switching to pay periods scales budgets and moves bill payments', () => {
   assert.equal(put('transactions', 'pm').billPeriod, '2027-01-21'); // Feb 1 is in Jan 21 – Feb 17
   assert.equal(put('transfers', 'x').period, '2027-01-21'); // January ended Jan 31
 });
+
+test('checking balance: running total, lowest point, carry-over to the next period', () => {
+  const s = payState({
+    settings: { members: ['A', 'B'], monthStartDay: 1, periodMode: 'paycheck', periodAnchor: '2026-12-24', trendStart: '2026-12-24', startBalance: 30000 },
+    accounts: [{ id: 'chk', name: 'Checking', type: 'debit' }, { id: 'visa', name: 'Visa', type: 'credit', closingDay: 20, dueDay: 1 }],
+    bills: [{ id: 'm', name: 'Mortgage', amount: 222478, dueDay: 1, startPeriod: '2027-01' }],
+    statements: [{ id: 'visa_2026-12-20', accountId: 'visa', close: '2026-12-20', balance: 55469 }],
+    transactions: [{ id: 'd', categoryId: 'g', amount: 4000, date: '2026-12-26', accountId: 'chk' }],
+    transfers: [{ id: 'x', period: '2026-12-24', amount: 10000, date: '2027-01-15' }],
+  });
+  const t = B.checkingTimeline(s, '2026-12-24', '2026-12-20');
+  assert.equal(t.open, 30000);
+  assert.deepEqual(t.rows.map((r) => [r.date, r.amount, r.balance]), [
+    ['2026-12-24', 250000, 280000],
+    ['2026-12-26', -4000, 276000],
+    ['2027-01-01', -55469, 220531],
+    ['2027-01-01', -222478, -1947], // mortgage + Visa on Jan 1: short before payday
+    ['2027-01-07', 250000, 248053],
+    ['2027-01-15', -10000, 238053],
+  ]);
+  assert.equal(t.short, 1947);
+  assert.equal(t.low.date, '2027-01-01');
+  assert.equal(t.below, '2027-01-01');
+  assert.equal(t.nextPay.date, '2027-01-07');
+  assert.equal(B.checkingTimeline(s, '2027-01-21', '2026-12-20').open, 238053);
+});
