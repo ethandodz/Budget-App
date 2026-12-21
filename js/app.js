@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v32'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v33'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -759,8 +759,8 @@ function editStatement(accountId, close) {
     ],
     onSave: (v) => {
       if (v.balance !== null && v.balance < 0) return 'Balance cannot be negative.';
-      const next = { ...(rec || { id, accountId, close }), balance: v.balance };
-      if (next.balance === null) delete next.balance;
+      const next = { ...(rec || { id, accountId, close }), balance: v.balance, balanceAt: Date.now() };
+      if (next.balance === null) { delete next.balance; delete next.balanceAt; }
       store.put('statements', next);
     },
   });

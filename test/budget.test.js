@@ -862,3 +862,19 @@ test('money moved from savings before the budget starts counts on the first day'
   assert.equal(after.short, 0);
   assert.ok(after.rows.some((r) => r.kind === 'savings' && r.date === '2026-12-24'));
 });
+
+test('purchases logged after a mid-cycle balance add to that card bill', () => {
+  const at = new Date('2026-12-20T12:00:00').getTime();
+  const s = normalize({ settings: {}, categories: [{ id: 'g', name: 'G', budget: 1000 }], bills: [],
+    accounts: [{ id: 'c', name: 'Chase', type: 'credit', closingDay: 5, dueDay: 1 }],
+    statements: [{ id: B.stmtId('c', '2027-01-05'), accountId: 'c', close: '2027-01-05', balance: 50000, balanceAt: at },
+                 { id: B.stmtId('c', '2026-12-05'), accountId: 'c', close: '2026-12-05', balance: 55469, balanceAt: at }],
+    transactions: [
+      { id: 'old', accountId: 'c', categoryId: 'g', amount: 3000, date: '2026-12-10', createdAt: at - 1000 },
+      { id: 'new', accountId: 'c', categoryId: 'g', amount: 4500, date: '2026-12-21', createdAt: at + 1000 },
+      { id: 'late', accountId: 'c', categoryId: 'g', amount: 999, date: '2026-12-01', createdAt: at + 1000 },
+    ] });
+  const acct = s.accounts[0];
+  assert.equal(B.statementInfo(s, acct, '2027-01-05').amount, 54500); // 500 + 45 logged after
+  assert.equal(B.statementInfo(s, acct, '2026-12-05').amount, 55469); // closed statement: typed balance stands
+});

@@ -114,7 +114,18 @@ export function statementInfo(state, acct, close) {
   const scheduled = sum(charges.filter((c) => !c.override), (c) => c.amount);
   const tracked = logged + scheduled;
   const rec = state.statements.find((x) => x.id === stmtId(acct.id, r.close)) || null;
-  const balance = rec && Number.isFinite(rec.balance) ? rec.balance : null;
+  let balance = rec && Number.isFinite(rec.balance) ? rec.balance : null;
+  // A balance typed in before the statement closed is the balance so far:
+  // purchases logged after it, and automatic charges still to come, add on.
+  if (balance !== null) {
+    const at = rec.balanceAt || rec.updatedAt || 0;
+    const on = at ? D.iso(new Date(at)) : null;
+    if (on && on < r.close) {
+      balance +=
+        sum(state.transactions.filter((t) => t.accountId === acct.id && t.date >= r.start && t.date <= r.close && (t.createdAt || 0) > at), (t) => t.amount) +
+        sum(charges.filter((c) => !c.override && c.date > on), (c) => c.amount);
+    }
+  }
   return {
     acct,
     start: r.start,
