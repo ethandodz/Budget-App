@@ -1,6 +1,6 @@
 // Offline support: serve from the network when possible, fall back to cache.
 // Bump VERSION when you change app files so phones pick up the update.
-const VERSION = 'budget-v33';
+const VERSION = 'budget-v34';
 const ASSETS = [
   './',
   './index.html',

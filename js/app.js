@@ -59,7 +59,7 @@ function toast(msg) {
 }
 
 const go = (hash) => { location.hash = hash; };
-const APP_VERSION = 'v33'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'v34'; // keep in step with VERSION in sw.js
 
 function periodNav() {
   const key = period();
@@ -199,10 +199,9 @@ function renderHome() {
     : '';
 
   view.innerHTML = `
-    ${periodNav()}
+    ${banner(key, ov, { isCur, isPast, preStart: preStart && key === first })}
     ${isPast ? wrapCard(key) : ''}
     ${isCur && D.shiftPeriod(key, -1) >= first ? wrapBanner(key) : ''}
-    ${bigPicture(key, ov, { isCur, isPast, preStart: preStart && key === first })}
     ${(() => {
       if (isPast) return '';
       const tl = B.checkingTimeline(S(), key);
@@ -210,7 +209,8 @@ function renderHome() {
     })()}
     ${setup}
     ${pastDue}
-    ${categoryList(ov, pace)}
+    ${categoryGrid(pace)}
+    ${checkingCard(key)}
     ${homeMenu(key, { fixedSub, fixedBody, isPast })}
   `;
   view.querySelectorAll('details[data-fold]').forEach((d) => d.addEventListener('toggle', () => (ui.folds[d.dataset.fold] = d.open)));
@@ -223,61 +223,142 @@ function fold(id, summary, body, openByDefault = false) {
   return `<details class="card fold" data-fold="${id}" ${open ? 'open' : ''}><summary>${summary}<span class="chev">›</span></summary>${body}</details>`;
 }
 
-// "Left to spend" and, right under it, why.
-// The green box: what's left to spend, and the big picture in three squares
-function bigPicture(key, ov, { isCur, isPast, preStart }) {
+const signed0 = (c) => (c > 0 ? `+${dollars(c)}` : c < 0 ? `−${dollars(-c)}` : '$0');
+
+
+/* ---------- Home: banner, category squares, checking schedule ---------- */
+const ICONS = {
+  cart: '<path d="M6 6h15l-2 8H8L6 3H3"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>',
+  fuel: '<path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M3 21h13M15 9h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V8l-3-3M7 8h5"/>',
+  food: '<path d="M7 2v20M4 2v6a3 3 0 0 0 6 0V2M17 2c-2 2-3 5-3 8h4v12"/>',
+  box: '<path d="M21 8l-9-5-9 5 9 5zM3 8v8l9 5 9-5V8M12 13v8"/>',
+  home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v9H5v-9M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
+  shirt: '<path d="M20.4 6.6L16 3c-1 1.5-2.4 2-4 2s-3-.5-4-2L3.6 6.6 6 10l2-1v12h8V9l2 1z"/>',
+  car: '<path d="M5 17h14M3 13l2-6h14l2 6v5h-3v-2H6v2H3z"/>',
+  kid: '<circle cx="12" cy="7" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/>',
+  paw: '<circle cx="5" cy="10" r="2"/><circle cx="19" cy="10" r="2"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="5" r="2"/><path d="M12 12c-3 0-6 4-6 6.5S8 21 12 21s6-.5 6-2.5S15 12 12 12z"/>',
+  fun: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
+  plane: '<path d="M2 16l20-8-7 13-3-6z"/>',
+  health: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/>',
+  save: '<path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+  trend: '<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
+  trendDown: '<path d="M3 7l6 6 4-4 8 8"/><path d="M14 17h7v-7"/>',
+  bank: '<path d="M3 10h18M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18M12 3l9 5H3z"/>',
+  warn: '<path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  receipt: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h4"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const ico = (name) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.box}</svg>`;
+function catIcon(name = '') {
+  const n = name.toLowerCase();
+  const rules = [
+    [/grocer|costco|publix|walmart|aldi|kroger/, 'cart'], [/gas|fuel/, 'fuel'], [/eat|dining|restaurant|takeout|coffee|lunch|food/, 'food'],
+    [/home|house/, 'home'], [/gift|christmas|holiday/, 'gift'], [/cloth/, 'shirt'], [/\bcar\b|auto/, 'car'],
+    [/kid|baby|child|school/, 'kid'], [/pet|dog/, 'paw'], [/fun|entertain|date|hobb/, 'fun'], [/travel|vacation|trip/, 'plane'],
+    [/health|medical|doctor|pharm/, 'health'], [/sav/, 'save'], [/giv|church|charit|tithe/, 'heart'],
+  ];
+  return (rules.find(([r]) => r.test(n)) || [0, 'box'])[1];
+}
+const centsPart = (c) => String(Math.abs(Math.round(c)) % 100).padStart(2, '0');
+
+// The green banner: period, what's left to spend, and three tiles under it
+function banner(key, ov, { isCur, isPast, preStart }) {
   const left = ov.leftToSpend;
   const { start, end } = D.periodRange(key, sd());
   const total = D.daysBetween(start, end) + 1;
   const day = D.daysBetween(start, D.today()) + 1;
-  const label = isPast ? `Left at the end` : preStart ? `Left to spend · starts ${D.short(start)}` : isCur ? `Left to spend · day ${day} of ${total}` : `Left to spend · ${pName(key)}`;
-  // what goes to savings if the rest of the budget is spent as planned
+  const atFirst = key <= B.firstPeriod(S());
+  const atHome = key === homePeriod();
+  const spent = Math.max(0, ov.catSpent);
+  const pct = ov.budgetTotal > 0 ? Math.min(100, (spent / ov.budgetTotal) * 100) : 0;
+  const when = isPast ? `Ended ${D.short(end)}` : preStart || !isCur ? `Starts ${D.short(start)}` : `Day ${day} of ${total}`;
   const overs = sum(ov.cats.filter((c) => c.remaining < 0), (c) => c.remaining);
   const save = isPast ? B.monthWrap(S(), key).leftOver : ov.unassigned + overs;
   const f = B.cashFlow(S());
-  const sq = (big, small, act = '', cls = '') => `<${act ? 'button' : 'div'} class="pill ${cls}" ${act}><b>${big}</b><span>${small}</span></${act ? 'button' : 'div'}>`;
-  return `<section class="card hero bp">
-    <div class="hero-label">${esc(label)}</div>
-    <div class="hero-amt ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${dollars(Math.abs(left))}</div>
-    <div class="pillrow">
-      ${sq(dollars(Math.max(0, ov.catSpent)), `of ${dollars(ov.budgetTotal)} spent`)}
-      ${sq(save < 0 ? `−${dollars(-save)}` : dollars(save), isPast ? (save < 0 ? 'over' : 'left over') : save < 0 ? 'over plan' : 'on track to save', isPast ? '' : 'data-act="save-info"', save < 0 ? 'bad' : '')}
-      ${sq(signed0(f.total), `since ${esc(D.short(f.start))}`, 'data-act="go" data-href="#/trend"')}
+  const tl = B.checkingTimeline(S(), key);
+  const low = tl.low?.date ? tl.low : null;
+  const sgn = (c) => (c < 0 ? `−${dollars(-c)}` : dollars(c));
+  const tile = (icon, tone, big, small, attrs, cls = '') =>
+    `<button class="b-tile ${cls}" ${attrs}><span class="b-ic" style="background:var(--t-${tone}-bg);color:var(--t-${tone})">${ico(icon)}</span><b>${big}</b><span>${small}</span></button>`;
+  return `<section class="banner">
+    <div class="b-nav">
+      <button data-act="period" data-n="-1" aria-label="Previous ${pu()}" ${atFirst ? 'disabled' : ''}>‹</button>
+      <span>${esc(D.periodLabel(key, sd()))}</span>
+      <button data-act="period" data-n="1" aria-label="Next ${pu()}">›</button>
     </div>
-  </section>`;
+    ${atHome ? '' : `<button class="b-today" data-act="period" data-n="0">Back to today</button>`}
+    <div class="b-label">${isPast ? 'Left at the end' : 'Left to spend'}</div>
+    <div class="b-amt ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}$${Math.floor(Math.abs(left) / 100).toLocaleString()}<span>.${centsPart(left)}</span></div>
+    <div class="b-prog"><i style="width:${pct.toFixed(1)}%"></i></div>
+    <div class="b-progl"><span>${esc(when)}</span><span>${dollars(spent)} of ${dollars(ov.budgetTotal)} spent</span></div>
+  </section>
+  <div class="b-tiles">
+    ${tile('save', 'green', sgn(save), isPast ? (save < 0 ? 'over budget' : 'left over') : save < 0 ? 'over plan' : 'on track to save', isPast ? '' : 'data-act="save-info"', save < 0 ? 'bad' : '')}
+    ${tile(f.total < 0 ? 'trendDown' : 'trend', 'blue', signed0(f.total), `since ${esc(D.short(f.start))}`, 'data-act="go" data-href="#/trend"', f.total < 0 ? 'bad' : '')}
+    ${tile(tl.short ? 'warn' : 'bank', tl.short ? 'amber' : 'teal', low ? sgn(low.balance) : sgn(tl.end), low ? `lowest checking · ${esc(D.short(low.date))}` : 'in checking', 'data-act="scroll-inout"', tl.negative ? 'bad' : tl.short ? 'warnc' : '')}
+  </div>`;
 }
-const signed0 = (c) => (c > 0 ? `+${dollars(c)}` : c < 0 ? `−${dollars(-c)}` : '$0');
 
-// Categories: name, a bar and what's left. Tap for its purchases, + to add.
-function categoryList(ov, pace) {
+// Categories as small squares, two to a row
+function categoryGrid(pace) {
   const cats = pace.cats.filter((c) => c.available || c.spent);
-  if (!cats.length) return '';
-  const rows = cats.map((c) => {
+  if (!cats.length) return `<section class="card"><p class="empty">No categories yet. <a class="link" href="#/settings">Add some in Setup</a></p></section>`;
+  const sq = (c) => {
     const pct = c.available > 0 ? Math.min(100, Math.round((c.spent / c.available) * 100)) : c.spent ? 100 : 0;
     const over = c.remaining < 0;
-    const tag = over ? '<span class="cl-tag neg">over</span>' : c.status === 'fast' ? '<span class="cl-tag warn">going fast</span>' : '';
-    return `<li class="row cl tap" data-act="cat-activity" data-id="${c.cat.id}">
-      <div class="grow"><div class="cl-top"><b>${esc(c.cat.name)}</b>${tag}</div><div class="bar"><span style="width:${pct}%;background:${over ? `var(--neg)` : esc(c.cat.color || `var(--accent)`)}"></span></div></div>
-      <div class="amt ${over ? 'neg' : ''}">${over ? `${dollars(-c.remaining)} over` : `${dollars(c.remaining)} left`}</div>
-      <button class="cl-add" data-act="go" data-href="#/add/c:${encodeURIComponent(c.cat.id)}" aria-label="Add to ${esc(c.cat.name)}">+</button>
-    </li>`;
-  });
-  return `<section class="card"><h2>Categories <button class="link" data-act="edit-cats">Edit ›</button></h2><ul class="rows">${rows.join('')}</ul></section>`;
+    const color = esc(over ? 'var(--neg)' : c.cat.color || 'var(--accent)');
+    return `<div class="csq tap" data-act="cat-activity" data-id="${c.cat.id}">
+      <div class="csq-top"><span class="csq-ic" style="color:${color};background:color-mix(in srgb, ${color} 15%, transparent)">${ico(catIcon(c.cat.name))}</span><span class="csq-n">${esc(c.cat.name)}</span>
+        <button class="csq-add" data-act="go" data-href="#/add/c:${encodeURIComponent(c.cat.id)}" aria-label="Add to ${esc(c.cat.name)}">${ico('plus')}</button></div>
+      <div class="csq-v ${over ? 'neg' : ''}">${dollars(Math.abs(c.remaining))} <small>${over ? 'over' : 'left'}</small>${c.status === 'fast' && !over ? ' <em>going fast</em>' : ''}</div>
+      <div class="csq-bar"><i style="width:${pct}%;background:${color}"></i></div>
+    </div>`;
+  };
+  return `<h3 class="sec">Categories <button class="link" data-act="edit-cats">Edit</button></h3><div class="cgrid">${cats.map(sq).join('')}</div>`;
+}
+
+// Checking: where it stands, what's next, and the full schedule one tap away
+function checkingCard(key) {
+  const ck = inOutCard(key, true);
+  if (!ck) return '';
+  const { t, rowHtml, needStart } = ck;
+  const today = D.today();
+  const { start, end } = D.periodRange(key, sd());
+  const isCurrent = today >= start && today <= end;
+  const done = t.rows.filter((r) => r.date <= today);
+  const now = done.length ? done[done.length - 1].balance : t.open;
+  const next = (isCurrent ? t.rows.filter((r) => r.date >= today) : t.rows).slice(0, 5);
+  const bal = (c) => `${c < 0 ? '−' : ''}${money(Math.abs(c))}`;
+  const stat = (lbl, v, cls = '') => `<div class="ck-stat"><span>${lbl}</span><b class="${cls}">${v}</b></div>`;
+  const open = ui.folds.checking ?? false;
+  return `<h3 class="sec">Checking</h3>
+  <section class="card ck">
+    ${needStart ? `<button class="alert ck-start" data-act="start-balance">Enter what's in checking on ${esc(D.short(start))} so these balances are real. <u>Enter it</u></button>` : ''}
+    <div class="ck-stats">
+      ${isCurrent ? stat('Now', bal(now), now < 0 ? 'neg' : '') : stat('Starts', bal(t.open))}
+      ${stat(`Lowest${t.low?.date ? ` · ${esc(D.short(t.low.date))}` : ''}`, t.low?.date ? bal(t.low.balance) : '—', t.negative ? 'neg' : t.short ? 'warnc' : '')}
+      ${stat('Ends', bal(t.end), t.end < 0 ? 'neg' : '')}
+    </div>
+    <div class="ck-h">${isCurrent ? 'Coming up' : 'Money in &amp; out'}</div>
+    <ul class="rows ck-rows">${next.map(rowHtml).join('') || '<li class="empty">Nothing else this period</li>'}</ul>
+    <details class="ck-all" data-fold="checking" ${open ? 'open' : ''}><summary><span class="grow">Full schedule</span><small>${t.rows.length} items</small><span class="chev">›</span></summary>${ck.body}</details>
+  </section>`;
 }
 
 // Everything else, one row each: Bills and Checking open in place, the rest open a page
 function homeMenu(key, { fixedSub, fixedBody, isPast }) {
   const mfold = (id, icon, bg, title, sub, body, open = false) => {
     const isOpen = ui.folds[id] ?? open;
-    return `<details class="mrow" data-fold="${id}" ${isOpen ? 'open' : ''}><summary><span class="ic" style="background:${bg}">${icon}</span><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div><span class="chev">›</span></summary><div class="mbody">${body}</div></details>`;
+    return `<details class="mrow" data-fold="${id}" ${isOpen ? 'open' : ''}><summary><span class="ic" style="background:var(--t-${bg}-bg);color:var(--t-${bg})">${icon}</span><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div><span class="chev">›</span></summary><div class="mbody">${body}</div></details>`;
   };
-  const link = (href, icon, bg, title, sub) => `<div class="mrow"><a class="msum" href="${href}"><span class="ic" style="background:${bg}">${icon}</span><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div><span class="chev">›</span></a></div>`;
+  const link = (href, icon, bg, title, sub) => `<div class="mrow"><a class="msum" href="${href}"><span class="ic" style="background:var(--t-${bg}-bg);color:var(--t-${bg})">${icon}</span><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div><span class="chev">›</span></a></div>`;
   const parts = [];
-  if (fixedBody) parts.push(mfold('fixed', '🧾', '#fee2e2', 'Bills', fixedSub, fixedBody));
-  if (!isPast) {
-    const ck = inOutCard(key, true);
-    if (ck) parts.push(mfold('checking', '🏦', '#e0f2fe', 'Checking', ck.sub, ck.body, ck.open));
-  }
+  if (fixedBody) parts.push(mfold('fixed', ico('receipt'), 'red', 'Bills', fixedSub, fixedBody));
   const t = D.today();
   const credit = S().accounts.filter((a) => a.type === 'credit');
   if (credit.length) {
@@ -285,95 +366,16 @@ function homeMenu(key, { fixedSub, fixedBody, isPast }) {
       .map((a) => ({ a, st: B.cardInfo(S(), a, t).last }))
       .filter((x) => x.st && !x.st.paid && x.st.amount > 0)
       .sort((x, y) => x.st.due.localeCompare(y.st.due))[0];
-    parts.push(link('#/cards', '💳', '#ede9fe', 'Cards', due ? `${esc(due.a.name)} ${dollars(due.st.amount)} ${due.st.due < t ? `<b class="warn">was due ${esc(D.short(due.st.due))} · paid?</b>` : `due ${esc(D.short(due.st.due))}`}` : `${credit.length} card${credit.length === 1 ? '' : 's'} · no bill due`));
+    parts.push(link('#/cards', ico('card'), 'violet', 'Cards', due ? `${esc(due.a.name)} ${dollars(due.st.amount)} ${due.st.due < t ? `<b class="warn">was due ${esc(D.short(due.st.due))} · paid?</b>` : `due ${esc(D.short(due.st.due))}`}` : `${credit.length} card${credit.length === 1 ? '' : 's'} · no bill due`));
   }
-  parts.push(link('#/calendar/meeting', '🗓️', '#dcfce7', 'Weekly meeting', 'So far, what\'s coming, savings · calendar'));
+  parts.push(link('#/calendar/meeting', ico('calendar'), 'green', 'Weekly meeting', 'So far, what\'s coming, savings · calendar'));
   const last = [...S().transactions.filter((x) => !x.billOcc), ...S().deposits.map((d) => ({ ...d, deposit: true }))].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))[0];
-  parts.push(link('#/activity', '📋', '#f1f5f9', 'Activity', last ? `${esc(last.createdBy || last.who || 'Someone')} added ${money(last.amount)}${last.deposit ? ' income' : last.billId ? ` · ${esc(store.get('bills', last.billId)?.name || 'bill')}` : ` · ${esc(catName(last.categoryId))}`}${last.updatedAt || last.createdAt ? ` · ${esc(ago(last.updatedAt || last.createdAt))}` : ''}` : 'Every purchase, payment and paycheck'));
-  return `<section class="card menu">${parts.join('')}</section>`;
+  parts.push(link('#/activity', ico('list'), 'slate', 'Activity', last ? `${esc(last.createdBy || last.who || 'Someone')} added ${money(last.amount)}${last.deposit ? ' income' : last.billId ? ` · ${esc(store.get('bills', last.billId)?.name || 'bill')}` : ` · ${esc(catName(last.categoryId))}`}${last.updatedAt || last.createdAt ? ` · ${esc(ago(last.updatedAt || last.createdAt))}` : ''}` : 'Every purchase, payment and paycheck'));
+  return `<h3 class="sec">Overview</h3><section class="card menu">${parts.join('')}</section>`;
 }
 
-function heroCard(key, ov, { isCur, isPast, daysLeft, np, tp }) {
-  const spent = ov.catSpent;
-  const left = ov.leftToSpend;
-  const parts = [
-    ['bills', 'Bills', ov.billsTotal],
-    ['spent', 'Spent', Math.max(0, spent)],
-    ['left', 'Left to spend', Math.max(0, left)],
-    ['free', 'Not planned', Math.max(0, ov.unplanned)],
-  ].filter((p) => p[2] > 0);
-  const whole = sum(parts, (p) => p[2]);
-  const bar = whole
-    ? `<div class="money-bar" role="img" aria-label="${esc(parts.map((p) => `${p[1]} ${money(p[2])}`).join(', '))}">${parts.map((p) => `<span class="mb-${p[0]}" style="flex:${p[2]}"></span>`).join('')}</div>
-       <div class="mb-legend">${parts.map((p) => `<span><i class="mb-${p[0]}"></i>${p[1]} <b>${money(p[2])}</b></span>`).join('')}</div>`
-    : '';
-  const pays = ov.pay.length;
-  const why = ov.income
-    ? `${pays ? `${pays} paycheck${pays === 1 ? '' : 's'}` : 'Income'}${ov.extra.length ? ' + extra income' : ''} bring <b>${money(ov.income)}</b>. Bills take ${money(ov.billsTotal)}${ov.cardAdjust > 0 ? ` (including ${money(ov.cardAdjust)} of card balances from before)` : ''}, your spending budget is ${money(ov.budgetTotal)}, and you've spent ${money(spent)} of it.${ov.unplanned > 0 ? ` ${money(ov.unplanned)} isn't planned yet, so it goes to savings at the end, along with anything you don't spend.` : ov.unplanned < 0 ? ` <b>You've planned ${money(-ov.unplanned)} more than comes in.</b>` : ''}`
-    : 'Add your paychecks in Setup to see where your money goes.';
-  const label = isPast ? `Left at the end of ${pName(key)}` : `Left to spend${isCur ? ` this ${pu()}` : ` in ${pName(key)}`}`;
-  return `<section class="card hero">
-    <div class="hero-label">${esc(label)}</div>
-    <div class="hero-amt ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${money(Math.abs(left))}</div>
-    <div class="hero-sub">${[
-      isCur && daysLeft > 0 ? `≈ <b>${money(Math.max(0, Math.floor(left / daysLeft)))}</b> a day for ${daysLeft} day${daysLeft === 1 ? '' : 's'}` : '',
-      isCur && np ? `💵 Payday ${np.date === D.today() ? '<b>today!</b>' : `<b>${esc(D.weekday(np.date))}</b>`} +${money(np.amount)}` : '',
-    ].filter(Boolean).join(' · ')}</div>
-    ${bar}
-    <p class="hero-why">${why}${tp && tp.dueSoon.length ? ` Still to pay before ${tp.payday && tp.payday.date <= tp.end ? 'payday' : `the ${pu()} ends`}: <b>${money(tp.dueSoonTotal)}</b> (${soonNames(tp.dueSoon)}).` : ''}</p>
-  </section>`;
-}
 
-// Where you're doing well or badly, in plain words.
-function howDoing(pace, { isCur, isPast }) {
-  if (!pace.frac || !pace.cats.some((c) => c.available)) return '';
-  const row = (c, kind) => {
-    const text =
-      kind === 'over' ? `<b>${money(-c.remaining)} over</b> budget`
-      : kind === 'fast' ? `spending fast — <b>${money(c.ahead)}</b> ahead of pace`
-      : isPast ? `came in <b>${money(c.remaining)} under</b>`
-      : `doing well — <b>${money(-c.ahead)}</b> under pace`;
-    const icon = kind === 'over' ? '!' : kind === 'fast' ? '↗' : '✓';
-    return `<li class="how how-${kind}" data-act="cat-activity" data-id="${c.cat.id}"><span class="how-ic" aria-hidden="true">${icon}</span><span class="grow"><b>${esc(c.cat.name)}</b> ${text}</span><span class="chev">›</span></li>`;
-  };
-  const bad = [...pace.over.map((c) => row(c, 'over')), ...pace.fast.map((c) => row(c, 'fast'))];
-  const good = pace.good.map((c) => row(c, 'good'));
-  const list = [...bad.slice(0, 3), ...good.slice(0, Math.max(1, 4 - Math.min(bad.length, 3)))];
-  const day = Math.round(pace.frac * 100);
-  return `<section class="card">
-    <h2>How you're doing <small>${isCur ? `${day}% of the ${pu()} gone` : `whole ${pu()}`}</small></h2>
-    ${list.length ? `<ul class="hows">${list.join('')}</ul>` : '<p class="hint">Everything is on track 👍</p>'}
-  </section>`;
-}
 
-// Categories as tiles: how much is left, with a "+" to add spending to it.
-function categoryTiles(ov, pace, { isCur, byDue }) {
-  if (!ov.cats.length) return `<section class="card"><h2>Spending</h2><p class="empty">No categories yet. <a class="link" href="#/settings">Add some in Setup</a></p></section>`;
-  const tiles = pace.cats
-    .slice()
-    .sort((a, b) => (b.status === 'over') - (a.status === 'over') || b.available - a.available)
-    .map((c) => {
-      const pct = c.available > 0 ? Math.min(100, (c.spent / c.available) * 100) : c.spent > 0 ? 100 : 0;
-      const tick = isCur && c.available > 0 && pace.frac > 0 && pace.frac < 1 ? `<i class="tick" style="left:${(pace.frac * 100).toFixed(1)}%" title="Where you'd be today"></i>` : '';
-      return `<div class="tile ${c.status}">
-        <button class="tile-main" data-act="cat-activity" data-id="${c.cat.id}">
-          <span class="tile-name" title="${esc(c.cat.name)}"><i class="dot" style="background:${esc(c.cat.color || '#888')}"></i><span class="tile-nm">${esc(c.cat.name)}</span></span>
-          <span class="tile-left ${c.remaining < 0 ? 'neg' : ''}">${c.remaining < 0 ? `${money(-c.remaining)} over` : `${money(c.remaining)} left`}</span>
-          <span class="tile-bar"><i style="width:${pct.toFixed(1)}%;background:${c.remaining < 0 ? 'var(--neg)' : esc(c.cat.color || 'var(--accent)')}"></i>${tick}</span>
-          <span class="tile-sub">${money(c.spent)} of ${money(c.available)}${c.carry ? ' · incl. rollover' : ''}</span>
-        </button>
-        <a class="tile-add" href="#/add/c:${encodeURIComponent(c.cat.id)}" aria-label="Add spending to ${esc(c.cat.name)}">+</a>
-      </div>`;
-    });
-  const shown = tiles.slice(0, 6).join('');
-  const rest = tiles.slice(6);
-  return `<section class="card">
-    <h2>Spending <small>${money(ov.catSpent)} of ${money(ov.budgetTotal)} spent</small></h2>
-    <div class="tiles">${shown}</div>
-    ${rest.length ? `<details class="more"><summary>Show ${rest.length} more categor${rest.length === 1 ? 'y' : 'ies'}</summary><div class="tiles">${rest.join('')}</div></details>` : ''}
-    ${isCur ? `<p class="hint tiles-key"><i class="tick-key"></i> where you'd be if you spent evenly through the ${pu()}</p>` : ''}
-  </section>`;
-}
 
 function ago(ms) {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -385,34 +387,6 @@ function ago(ms) {
   return D.short(D.iso(new Date(ms)));
 }
 
-// The latest things either of you added or changed.
-function recentActivity() {
-  const since = Date.now() - 7 * 86400000;
-  const items = [...S().transactions, ...S().deposits.map((d) => ({ ...d, deposit: true }))]
-    .filter((t) => (t.updatedAt || t.createdAt || 0) > since)
-    .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
-    .slice(0, 3);
-  if (!items.length) return '';
-  const rows = items.map((t) => {
-    const edited = t.updatedBy && t.updatedAt - (t.createdAt || 0) > 60000;
-    const person = (edited ? t.updatedBy : t.createdBy || t.who) || 'Someone';
-    const bill = t.billId ? store.get('bills', t.billId) : null;
-    const what = t.deposit
-      ? `${edited ? 'edited' : 'added'} income +${money(t.amount)}${t.note ? ` · ${t.note}` : ''}`
-      : bill
-      ? t.billOcc
-        ? `changed ${bill.name} to ${money(t.amount)}`
-        : `paid ${bill.name} · ${money(t.amount)}`
-      : `${edited ? 'edited' : 'added'} ${money(t.amount)} · ${catName(t.categoryId)}${t.note ? ` · ${t.note}` : ''}`;
-    const isMe = person === me();
-    const act = t.deposit ? `data-act="edit-deposit" data-id="${t.id}"` : t.billOcc ? `data-act="adjust-charge" data-id="${t.billId}" data-occ="${t.billOcc}"` : `data-act="edit-tx" data-id="${t.id}"`;
-    return `<li class="row tap" ${act}>
-      <span class="avatar ${isMe ? 'me' : ''}">${esc((person[0] || '?').toUpperCase())}</span>
-      <div class="grow"><div><b>${esc(isMe ? 'You' : person)}</b> ${esc(what)}</div><div class="sub">${esc(ago(t.updatedAt || t.createdAt))}</div></div>
-    </li>`;
-  });
-  return `<section class="card"><h2>Recent activity <a class="link" href="#/activity">See all ›</a></h2><ul class="rows">${rows.join('')}</ul></section>`;
-}
 
 /* ---------- Add / edit a transaction ---------- */
 // Which budget month a purchase on this account and date counts in.
@@ -1435,6 +1409,10 @@ function inOutCard(key, parts = false) {
     : i.kind === 'bill' ? `data-act="edit-bill" data-id="${i.billId}"`
     : i.kind === 'transfer' ? `data-act="edit-transfer" data-id="${i.id}"`
     : `data-act="cal-goto" data-date="${i.date}"`;
+  const rowHtml = (i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''} ${i.balance < 0 ? 'short' : i.balance < t.min ? 'low' : ''} ${i.date < today ? 'past' : ''}" ${act(i)}>
+        <div class="date-chip">${esc(D.short(i.date))}</div>
+        <div class="grow"><div>${esc(i.label)}</div><div class="sub">${sub(i)}</div></div>
+        <div class="amts"><div class="amt ${i.amount > 0 ? 'pos' : ''}">${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}</div><div class="bal ${i.balance < 0 ? 'neg' : i.balance < t.min ? 'warn' : ''}">${bal(i.balance)}</div></div></li>`;
   const into = sum(t.rows.filter((r) => r.amount > 0), (r) => r.amount);
   const out = -sum(t.rows.filter((r) => r.amount < 0), (r) => r.amount);
   const needStart = t.isFirst && !B.hasStartBalance(S());
@@ -1458,10 +1436,7 @@ function inOutCard(key, parts = false) {
     ${alert}
     ${minLine}
     <ul class="rows">${openRow}${t.rows
-      .map((i) => `<li class="row tap ${i.amount > 0 ? 'payday' : ''} ${i.balance < 0 ? 'short' : i.balance < t.min ? 'low' : ''} ${i.date < today ? 'past' : ''}" ${act(i)}>
-        <div class="date-chip">${esc(D.short(i.date))}</div>
-        <div class="grow"><div>${esc(i.label)}</div><div class="sub">${sub(i)}</div></div>
-        <div class="amts"><div class="amt ${i.amount > 0 ? 'pos' : ''}">${i.estimate ? '≈ ' : ''}${i.amount > 0 ? '+' : '−'}${money(Math.abs(i.amount))}</div><div class="bal ${i.balance < 0 ? 'neg' : i.balance < t.min ? 'warn' : ''}">${bal(i.balance)}</div></div></li>`)
+      .map(rowHtml)
       .join('')}</ul>
     <div class="plan">
       <div class="plan-row"><span>Starts with</span><b>${bal(t.open)}</b></div>
@@ -1472,34 +1447,11 @@ function inOutCard(key, parts = false) {
     <a class="btn wide" href="#/add/income">+ Add extra income (bonus, tax refund, gift)</a>
     <p class="hint">The right-hand number is what's left in checking after each line. It counts paychecks, bills, card bills, purchases you log on your debit card and transfers to savings. Card bills still adding up grow as you use the card.</p>
   </div>`;
-  if (parts) return { sub: `${t.short ? `<b class="${t.negative ? 'neg' : 'warn'}">⚠️ ${lowTxt}</b>` : needStart ? '<b class="warn">enter your balance</b>' : lowTxt}${lowTxt ? ' · ' : ''}ends ${bal(t.end)}`, body, open: needStart };
+  if (parts) return { sub: `${t.short ? `<b class="${t.negative ? 'neg' : 'warn'}">⚠️ ${lowTxt}</b>` : needStart ? '<b class="warn">enter your balance</b>' : lowTxt}${lowTxt ? ' · ' : ''}ends ${bal(t.end)}`, body, open: needStart, t, rowHtml, needStart };
   return fold('checking', summary, body, needStart);
 }
 
-// Credit cards at a glance; tap for the Cards page
-function cardsCard() {
-  const credit = S().accounts.filter((a) => a.type === 'credit');
-  if (!credit.length) return '';
-  const t = D.today();
-  const rows = credit.map((a) => {
-    const info = B.cardInfo(S(), a, t);
-    const last = info.last;
-    const owed = !last || last.amount <= 0 ? 'no bill due' : last.paid ? `${money(last.amount)} bill paid` : last.due >= t ? `bill ${money(last.amount)} due ${esc(D.short(last.due))}` : `<b class="warn">bill ${money(last.amount)} was due ${esc(D.short(last.due))} · paid?</b>`;
-    return `<li class="row tap" data-act="go" data-href="#/cards"><span class="cdot charge"></span><div class="grow"><div>${esc(a.name)}</div><div class="sub">${owed} · this cycle ${money(info.current.amount)} so far</div></div><span class="chev">›</span></li>`;
-  });
-  return `<section class="card"><h2>Cards <a class="link" href="#/cards">Open ›</a></h2><ul class="rows">${rows.join('')}</ul></section>`;
-}
 
-// The rest of the app, one tap away from Home
-function moreCard(showTrend) {
-  const link = (href, icon, label, sub) => `<li class="row tap" data-act="go" data-href="${href}"><span class="tp-ic">${icon}</span><div class="grow"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div><span class="chev">›</span></li>`;
-  return `${showTrend ? trendTile() : ''}
-  <section class="card"><ul class="rows">
-    ${link('#/calendar/meeting', '🗓️', 'Weekly meeting', 'What happened so far and what\'s coming')}
-    ${link('#/calendar', '📅', 'Calendar', 'Paydays, bills and planned spending by day')}
-    ${link('#/activity', '🧾', 'All activity', 'Every purchase, payment and paycheck')}
-  </ul></section>`;
-}
 
 // The least you always want in checking
 function editMinChecking() {
@@ -2448,6 +2400,13 @@ function render() {
   document.getElementById('gear').hidden = r.name !== 'home';
   const titles = { home: 'Budget', add: 'Add', edit: 'Edit', activity: 'Activity', cards: 'Cards', settings: 'Setup', calendar: 'Calendar', bills: 'Fixed payments', trend: 'Money over time' };
   document.getElementById('title').textContent = r.name === 'calendar' && r.id === 'meeting' ? 'Weekly meeting' : titles[r.name] || 'Budget';
+  const isHome = !titles[r.name] || r.name === 'home';
+  document.body.classList.toggle('is-home', isHome);
+  if (isHome) {
+    const h = new Date().getHours();
+    const hi = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+    document.getElementById('title').innerHTML = `<span class="hello">${me() ? `<i class="hello-av">${esc(me()[0].toUpperCase())}</i>` : ''}<span><small>${hi}</small>${esc(me() || 'Budget')}</span></span>`;
+  }
   document.getElementById('sync-dot').className = Sync.status.familyId && !Sync.status.pending ? 'on' : Sync.status.configured ? 'pending' : '';
   if (needsWho() && !ui.whoLater && !dlg.open && r.name !== 'add' && r.name !== 'edit') setTimeout(() => needsWho() && !dlg.open && askWho(), 300);
   document.getElementById('fab').hidden = !(r.name === 'home' || (r.name === 'calendar' && r.id !== 'meeting'));

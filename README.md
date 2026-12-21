@@ -200,15 +200,18 @@ checking.
 ## One page
 
 There's no tab bar: everything starts from Home. ⚙️ in the top corner opens
-Setup, and ‹ goes back from any other page. Home has three parts:
-- **The green box:** what's left to spend, and three squares: how much of the
-  category budget is spent, how much is on track to go to savings (tap for what
-  that means), and how much you're up or down since the start (tap for the graph).
-- **Categories:** one line each with a bar and what's left (or how much over).
-  Tap a line for its purchases, or its **+** to add spending to it.
-- **A menu:** Bills and Checking open in place; Cards, Weekly meeting (with the
-  calendar) and Activity open their own pages.
+Setup, and ‹ goes back from any other page. Home has:
+- **The green banner:** the pay period (‹ › to move between them), what's left
+  to spend, and a bar for how much of the category budget is spent. Three tiles
+  under it: on track to save (tap for what that means), up or down since the
+  start (tap for the graph) and the lowest checking balance (tap for the schedule).
+- **Categories:** small squares with what's left (or how much over). Tap one for
+  its purchases, or its **+** to add spending to it. **Edit** opens them in Setup.
+- **Checking:** the balance now, the lowest point and where it ends, the next
+  few things coming in and out, and the **Full schedule**.
+- **Overview:** Bills (opens in place), Cards, Weekly meeting (with the
+  calendar) and Activity.
 
 Warnings (checking running low, bills past due, a period to wrap up) show
-under the green box only when there's something to do. The round **+** adds
-spending.
+under the banner only when there's something to do. The round **+** adds
+spending. Pop-up forms slide up from the bottom.
